@@ -298,10 +298,10 @@ function startScan(){
  },200);
 }
 function cancelScan(){clearInterval(scanTimer);scanTimer=null;scanProgress=0;show(currentPage);$('scanStatus').textContent='Scan cancelled. No report was created.'}
-function saveReport(e,kind,panels=samplePanels(),trend=[]){activeReport={id:reports.length+1,date:new Date().toLocaleString(),kind,profile:{...profile},events:e,panels:JSON.parse(JSON.stringify(panels)),trend:JSON.parse(JSON.stringify(trend))};reports.unshift(activeReport);return activeReport}
+function saveReport(e,kind,panels=samplePanels(),trend=[]){activeReport={id:nextReportId++,date:new Date().toLocaleString(),kind,profile:{...profile},events:e,panels:JSON.parse(JSON.stringify(panels)),trend:JSON.parse(JSON.stringify(trend))};reports.unshift(activeReport);if(historyEnabled)writeSavedHistory();else if(!historyBlocked)historyStatus='This report is held only in the current session.';return activeReport}
 function reportPage(r){
  if(!r)return notice+'<p>No fictional report yet.</p><button class="wide" onclick="scanSelection=null;show(\'Full Body Scan\')">Run full body scan</button>';
- return notice+'<div class="report-head"><strong>'+r.kind+' #'+r.id+'</strong><span class="pill">Fictional</span></div><p class="coverage">'+r.panels.length+' / '+modules.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' module readings · '+r.panels.reduce((total,panel)=>total+panel.organs.reduce((n,o)=>n+o.signals.length,0),0)+' organ demo signals</p><p class="muted">'+escapeHtml(r.date)+'</p><button class="wide" onclick="downloadDiagnosticPDF()">Download PDF report</button><button class="wide secondary" onclick="openComparison('+r.id+')" '+(reports.length<2?'disabled':'')+'>Compare with another report</button><p id="pdfStatus" class="muted" role="status"></p><p>Example BMI: <strong>'+fmt(r.profile.bmi)+'</strong> · '+categories[band(r.profile.bmi)]+'</p><p>Sample readings are fictional. Only the original spreadsheet scenarios have arbitrary game weights. A non-triggered event is not evidence of health.</p>'+(r.trend?.length?trendSection(true):'')+r.panels.map(panel=>'<div class="scan-result"><h3>'+modules[panel.module]+'</h3>'+panelMarkup(panel)+'<h4>Organs and structures</h4>'+organLinks(panel.module,r.id)+'<h4>Fictional events</h4>'+scenarioMarkup(r.events.filter(e=>e.module===panel.module))+'</div>').join('')+'<p class="muted">Report history is stored only in this open session and is cleared when you reload.</p><div class="actions"><button onclick="show(\'History\')">Report history</button><button class="secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">New scan</button></div>';
+ return notice+'<div class="report-head"><strong>'+r.kind+' #'+r.id+'</strong><span class="pill">Fictional</span></div><p class="coverage">'+r.panels.length+' / '+modules.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' module readings · '+r.panels.reduce((total,panel)=>total+panel.organs.reduce((n,o)=>n+o.signals.length,0),0)+' organ demo signals</p><p class="muted">'+escapeHtml(r.date)+'</p><button class="wide" onclick="downloadDiagnosticPDF()">Download PDF report</button><button class="wide secondary" onclick="openComparison('+r.id+')" '+(reports.length<2?'disabled':'')+'>Compare with another report</button><p id="pdfStatus" class="muted" role="status"></p>'+(historyStatus?'<p class="muted" role="status">'+escapeHtml(historyStatus)+'</p>':'')+'<p>Example BMI: <strong>'+fmt(r.profile.bmi)+'</strong> · '+categories[band(r.profile.bmi)]+'</p><p>Sample readings are fictional. Only the original spreadsheet scenarios have arbitrary game weights. A non-triggered event is not evidence of health.</p>'+(r.trend?.length?trendSection(true):'')+r.panels.map(panel=>'<div class="scan-result"><h3>'+modules[panel.module]+'</h3>'+panelMarkup(panel)+'<h4>Organs and structures</h4>'+organLinks(panel.module,r.id)+'<h4>Fictional events</h4>'+scenarioMarkup(r.events.filter(e=>e.module===panel.module))+'</div>').join('')+'<p class="muted">'+(historyEnabled?'Local report saving is enabled; snapshots can survive a reload. Manage storage in History.':'Report history is stored only in this open session and is cleared when you reload.')+'</p><div class="actions"><button onclick="show(\'History\')">Report history</button><button class="secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">New scan</button></div>';
 }
 // Compare immutable session snapshots. Differences are arithmetic only.
 let compareA=null,compareB=null,compareModule='all';
@@ -363,8 +363,102 @@ function comparisonPage(){
  comparisonDefaults();const opts=id=>reports.map(r=>'<option value="'+r.id+'" '+(r.id===id?'selected':'')+'>#'+r.id+' '+r.kind+' - '+escapeHtml(r.date)+'</option>').join('');
  return notice+'<div class="compare-select"><label>Report A<select id="compareA" onchange="compareSelection()">'+opts(compareA)+'</select></label><label>Report B<select id="compareB" onchange="compareSelection()">'+opts(compareB)+'</select></label></div><button class="secondary wide" onclick="swapComparison()">Swap A and B</button><div id="compareContent">'+comparisonContent()+'</div><button class="wide secondary" onclick="show(\'History\')">Back to history</button>';
 }
-function historyPage(){return notice+(reports.length>=2?'<button class="wide" onclick="openComparison()">Compare reports</button>':'')+(reports.length?reports.map(r=>'<div class="scan-result"><strong>'+r.kind+' #'+r.id+'</strong><p>'+escapeHtml(r.date)+'</p><p class="muted">'+r.panels.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' module readings · '+r.panels.reduce((total,panel)=>total+panel.organs.reduce((n,o)=>n+o.signals.length,0),0)+' organ demo signals</p><button class="wide secondary" onclick="openReport('+r.id+')">View fictional report</button></div>').join('')+'<button class="wide secondary" onclick="clearReports()">Clear session history</button>':'<p>No fictional reports in this session.</p>')}
-function clearReports(){if(confirm('Clear all fictional reports in this session?')){reports=[];activeReport=null;compareA=null;compareB=null;compareModule='all';show('History')}}
+// Opt-in persistence of saved report snapshots only. No network or account sync.
+// All restored fields are validated against the trusted in-app catalog.
+const HISTORY_KEY='plass-body-diagnostics:reports:v1';
+let historyEnabled=false,historyRaw=null,historyStatus='',historyBlocked=false,nextReportId=1;
+function storedNumeric(value){
+ if(typeof value!=='string'||!/^[-+]?\d+(?:\.\d+)?$/.test(value)||!Number.isFinite(Number(value))||Math.abs(Number(value))>1e8)throw Error('Invalid reading');
+ return value;
+}
+function restorePanels(panels){
+ if(!Array.isArray(panels)||!panels.length||panels.length>modules.length)throw Error('Invalid panels');
+ const used=new Set();
+ return panels.map(panel=>{
+  const i=panel.module;
+  if(!Number.isInteger(i)||i<0||i>=modules.length||used.has(i))throw Error('Invalid module');used.add(i);
+  const config=modulePanels[i].readings,expected=organs.filter(o=>o[1]===i);
+  if(!Array.isArray(panel.readings)||panel.readings.length!==config.length||!Array.isArray(panel.organs)||panel.organs.length!==expected.length)throw Error('Invalid panel contents');
+  return {module:i,readings:config.map((row,j)=>({label:row[0],unit:row[1],value:storedNumeric(panel.readings[j]?.value)})),organs:expected.map(o=>{
+   const entry=panel.organs.find(v=>v.id===o[0]);if(!entry||!Array.isArray(entry.signals)||entry.signals.length!==2)throw Error('Invalid organ signals');
+   return {id:o[0],signals:[o[5],o[6]].map((label,j)=>({label,unit:'demo units',value:storedNumeric(entry.signals[j]?.value)}))};
+  })};
+ });
+}
+function restoreReport(r){
+ if(!Number.isSafeInteger(r.id)||r.id<1||typeof r.date!=='string'||r.date.length>120)throw Error('Invalid report');
+ const m=r.profile?.m,k=r.profile?.k;
+ if(!Number.isFinite(m)||!Number.isFinite(k)||m<=0||k<=0||!Number.isFinite(k/(m*m)))throw Error('Invalid profile');
+ const panels=restorePanels(r.panels),moduleIds=panels.map(p=>p.module);
+ const kind=r.kind==='Dashboard snapshot'&&panels.length===modules.length?'Dashboard snapshot':panels.length===modules.length?'Full body scan':panels.length===1?modules[panels[0].module]+' scan':null;
+ if(!kind||!Array.isArray(r.events)||r.events.length>matrix.length)throw Error('Invalid report type');
+ const used=new Set();
+ const events=r.events.map(e=>{
+  const row=matrix.find(v=>v[0]===e.name);
+  if(!row||!moduleIds.includes(row[2])||used.has(e.name)||!row[1].includes(e.weight)||typeof e.triggered!=='boolean')throw Error('Invalid fictional event');used.add(e.name);
+  return {name:row[0],module:row[2],weight:e.weight,triggered:e.triggered};
+ });
+ const trend=Array.isArray(r.trend)?r.trend:[];
+ if(trend.length>MAX_TREND)throw Error('Invalid trend');
+ return {id:r.id,date:r.date,kind,profile:{m,k,bmi:k/(m*m)},panels,events,trend:trend.map(t=>{
+  if(!Number.isFinite(t.time)||!Number.isSafeInteger(t.cycle)||t.cycle<1||Math.abs(t.time)>8.64e15)throw Error('Invalid trend sample');
+  return {time:t.time,cycle:t.cycle,panels:restorePanels(t.panels)};
+ })};
+}
+function loadSavedHistory(){
+ try{
+  historyRaw=localStorage.getItem(HISTORY_KEY);
+  if(historyRaw===null)return;
+  const data=JSON.parse(historyRaw);
+  if(data?.version!==1||!Array.isArray(data.reports)||data.reports.length>100)throw Error('Invalid history');
+  const restored=data.reports.map(restoreReport),ids=new Set(restored.map(r=>r.id));
+  if(ids.size!==restored.length)throw Error('Duplicate report ID');
+  reports=restored.sort((a,b)=>b.id-a.id);activeReport=reports[0]||null;nextReportId=Math.max((reports[0]?.id||0)+1,Number.isSafeInteger(data.nextId)&&data.nextId>0?data.nextId:1);historyEnabled=true;
+  historyStatus='Restored '+reports.length+' saved fictional reports from this browser.';
+ }catch(e){historyEnabled=false;historyBlocked=true;historyStatus='Saved history could not be read. You can remove the saved copy in History; otherwise it is left unchanged.'}
+}
+function writeSavedHistory(list=reports){
+ try{
+  if(localStorage.getItem(HISTORY_KEY)!==historyRaw)throw Error('History changed in another tab');
+  if(list.length>100)throw Error('Report limit');
+  const raw=JSON.stringify({version:1,nextId:nextReportId,reports:list});
+  localStorage.setItem(HISTORY_KEY,raw);historyRaw=raw;historyStatus='Saved locally: '+list.length+' fictional report'+(list.length===1?'':'s')+'.';return true;
+ }catch(e){historyStatus='Could not save this update. Browser storage may be full, unavailable, or changed in another tab. The current report remains in this session.';return false}
+}
+function enableHistory(){
+ if(historyBlocked){historyStatus='Remove the unreadable saved copy or reload before enabling storage.';show('History');return}
+ if(!confirm('Save fictional reports, including entered body measurements, in this browser? This is not encrypted. Other users of this device or pages on the same website may access it. No reports are sent to PLASS.'))return;
+ if(writeSavedHistory()){historyEnabled=true;historyBlocked=false}
+ show('History');
+}
+function removeSavedHistory(){
+ try{
+  localStorage.removeItem(HISTORY_KEY);
+  historyRaw=null;historyEnabled=false;historyBlocked=false;historyStatus='Local saved copy removed. Reports currently open remain in this session.';return true;
+ }catch(e){historyStatus='Could not remove the browser copy. Use your browser site-data settings to remove it.';return false}
+}
+function disableHistory(){
+ if(!confirm('Stop local saving and remove the saved browser copy? Reports in this open session will remain until you close, reload or delete them.'))return;
+ removeSavedHistory();show('History');
+}
+function storageControls(){
+ return '<div class="scan-result storage-panel"><h2>Report storage</h2><p><strong>'+(historyEnabled?'Local saving enabled':'Session only (default)')+'</strong></p><p>Optional local saving stores report snapshots, including entered example measurements, in this browser. It is not encrypted, not synced and not uploaded. On a shared device, leave it off. Storage is limited to up to 100 reports or available browser capacity, whichever is lower.</p>'+(historyEnabled||historyBlocked?'<button class="wide secondary" onclick="disableHistory()">Stop saving and remove browser copy</button>':'<button class="wide secondary" onclick="enableHistory()">Enable local report saving</button>')+'<p class="muted" role="status">'+escapeHtml(historyStatus)+'</p></div>';
+}
+function deleteOneReport(id){
+ const r=reports.find(v=>v.id===id);if(!r||!confirm('Delete fictional report #'+id+'?'))return;
+ const next=reports.filter(v=>v.id!==id);
+ if(historyBlocked){historyStatus='Local history could not be changed. Reload or remove the saved browser copy first.';show('History');return}if(historyEnabled&&!writeSavedHistory(next)){show('History');return}
+ reports=next;if(activeReport?.id===id)activeReport=reports[0]||null;
+ if(compareA===id)compareA=null;if(compareB===id)compareB=null;
+ show('History');
+}
+if(typeof window.addEventListener==='function')window.addEventListener('storage',event=>{
+ if(event.key!==HISTORY_KEY&&event.key!==null)return;
+ historyEnabled=false;historyBlocked=true;historyStatus='Local history changed in another tab. This tab will not overwrite that copy; reload to see the saved history.';
+ if(currentPage==='History')show('History');
+});
+function historyPage(){return notice+storageControls()+(reports.length>=2?'<button class="wide" onclick="openComparison()">Compare reports</button>':'')+(reports.length?reports.map(r=>'<div class="scan-result"><strong>'+r.kind+' #'+r.id+'</strong><p>'+escapeHtml(r.date)+'</p><p class="muted">'+r.panels.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' module readings · '+r.panels.reduce((total,panel)=>total+panel.organs.reduce((n,o)=>n+o.signals.length,0),0)+' organ demo signals</p><button class="wide secondary" onclick="openReport('+r.id+')">View fictional report</button><button class="wide secondary" onclick="deleteOneReport('+r.id+')">Delete report</button></div>').join('')+'<button class="wide secondary" onclick="clearReports()">Delete all reports</button>':'<p>No fictional reports in this session.</p>')}
+function clearReports(){if(!confirm('Delete all fictional reports from this session and this browser? Downloaded PDFs are not deleted.'))return;if((historyEnabled||historyBlocked||historyRaw!==null)&&!removeSavedHistory()){show('History');return}reports=[];activeReport=null;compareA=null;compareB=null;compareModule='all';nextReportId=1;historyStatus='All fictional reports deleted. Local saving is off.';show('History')}
 function openReport(id){activeReport=reports.find(r=>r.id===id);show('Reports')}
 function dashboard(){
  return notice+bodyVisual()+'<p>Virtual sensors: '+checked.size+'/11</p>'+(profile?'<p>Example BMI: <strong>'+fmt(profile.bmi)+'</strong></p>':'<p>No example profile entered.</p>')+prerequisites()+'<h2>Virtual monitoring</h2><p id="dashlog" aria-live="polite" style="white-space:pre-line">Waiting for virtual monitoring.</p><div class="actions"><button onclick="paused=!paused;this.textContent=paused?\'▶ Resume\':\'Ⅱ Pause\';tick(!paused)">'+(paused?'▶ Resume':'Ⅱ Pause')+'</button><button class="secondary" onclick="tick(true)" '+(!ready()?'disabled':'')+'>Refresh scan</button></div><button class="wide" onclick="saveDash()" '+(!ready()?'disabled':'')+'>Save fictional report</button>'+trendSection()+'<div id="dashEvents"></div><button class="wide secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">Full Body Scan</button>';
@@ -378,5 +472,6 @@ function tick(force=false){if(!ready()){$('dashlog').textContent='Waiting for ca
  container.innerHTML=lastPanels.map(panel=>'<details class="scan-result" data-module="'+panel.module+'" '+(open.includes(String(panel.module))?'open':'')+'><summary>'+modules[panel.module]+' · '+panel.readings.length+' sample readings</summary>'+panelMarkup(panel)+'<h4>Fictional events</h4>'+scenarioMarkup(lastEvents.filter(e=>e.module===panel.module))+'</details>').join('');
 }
 function saveDash(){if(!ready())return;if(!lastEvents)tick(true);saveReport(lastEvents.map(e=>({...e})),'Dashboard snapshot',lastPanels,trends);show('Reports')}
+loadSavedHistory();
 show('Welcome');
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(e=>console.warn('Offline setup unavailable',e));
