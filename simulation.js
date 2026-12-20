@@ -118,6 +118,7 @@ const reportSources={
  glucose:['MedlinePlus — Blood sugar test','https://medlineplus.gov/ency/article/003482.htm'],
  diabetes:['CDC — Diabetes testing','https://www.cdc.gov/diabetes/diabetes-testing/index.html'],
  lipid:['MedlinePlus — Cholesterol levels','https://medlineplus.gov/cholesterollevelswhatyouneedtoknow.html'],
+ cholesterol:['NHLBI — Total cholesterol categories','https://www.nhlbi.nih.gov/files/docs/guidelines/atglance.pdf'],
  oxygen:['MedlinePlus — Pulse oximetry','https://medlineplus.gov/lab-tests/pulse-oximetry/'],
  bmi:['CDC — Adult BMI categories','https://www.cdc.gov/bmi/adult-calculator/bmi-categories.html']
 };
@@ -127,11 +128,48 @@ const referenceReadings={
  'Systolic blood pressure':{range:'90 to less than 120 mmHg (resting adult, upper number)',source:'bp',meaning:'Arterial pressure while the heart contracts.',classify:v=>v<90?'Below range':v<120?'Within range':v<130?'Elevated':v<140?'High range':'High range',note:'Interpret the upper and lower numbers together. A real reading can vary with activity, stress and measurement technique; repeat measurements are needed.'},
  'Diastolic blood pressure':{range:'60 to less than 80 mmHg (resting adult, lower number)',source:'bp',meaning:'Arterial pressure between heartbeats.',classify:v=>v<60?'Below range':v<80?'Within range':'High range',note:'The complete blood pressure pair matters, not this component alone. A real measurement with an appropriate cuff is needed.'},
  'Sample glucose':{range:'70–99 mg/dL (if fasting)',source:'glucose',meaning:'Blood sugar supplies energy; insulin helps regulate its concentration.',classify:v=>v<70?'Below fasting range':v<100?'Within fasting range':v<126?'Elevated fasting example':'High fasting example',note:'This comparison assumes a fasting laboratory example. Meals, illness and medicines can change glucose; a real result needs proper testing and clinical interpretation.',explain:v=>v>=126?'If this were a confirmed fasting laboratory result, it would meet the diabetes screening threshold.':v>=100?'If this were a fasting laboratory result, it would fall in the prediabetes screening range.':v<70?'If fasting, the number is below the usual reference interval.':'If fasting, the number is within the usual reference interval.'},
- 'Sample total cholesterol':{range:'Less than 200 mg/dL (desirable for adults age 20+)',source:'lipid',meaning:'The combined amount of cholesterol carried in the blood.',classify:v=>v<200?'Within desirable range':'Above desirable range',note:'A full lipid panel, including LDL and HDL, and other clinical factors are needed to assess cardiovascular risk.'},
+ 'Sample total cholesterol':{range:'Less than 200 mg/dL (desirable for adults age 20+)',source:'cholesterol',meaning:'The combined amount of cholesterol carried in the blood.',classify:v=>v<200?'Within desirable range':v<240?'Borderline high':'High range',note:'A full lipid panel, including LDL and HDL, and other clinical factors are needed to assess cardiovascular risk.'},
  'Sample triglycerides':{range:'Less than 150 mg/dL (adult desirable level)',source:'lipid',meaning:'Triglycerides are fats in the blood used to store and transport energy.',classify:v=>v<150?'Within desirable range':v<200?'Borderline high':'High range',note:'Meals, metabolism and other factors affect real triglyceride measurements. A lipid test is needed.'},
  'Breathing rate':{range:'12–18 breaths/min (resting adult)',source:'vital',meaning:'Number of breaths in one minute.',classify:v=>v<12?'Below range':v>18?'Above range':'Within range',note:'Activity, fever, anxiety and respiratory conditions can affect breathing rate. It must be measured at rest.'},
- 'Oxygen saturation sample':{range:'95–100% (typical)',source:'oxygen',meaning:'An estimate of the percentage of oxygen-carrying hemoglobin with oxygen attached.',classify:v=>v<95?'Below range':v>100?'Invalid example':'Within range',note:'Altitude, lung conditions and limitations of pulse oximeters can affect real results. An actual measurement and context are needed.'}
+ 'Oxygen saturation sample':{range:'95–100% (typical)',source:'oxygen',meaning:'An estimate of the percentage of oxygen-carrying hemoglobin with oxygen attached.',classify:v=>v<=92?'Lower oxygen example':v<95?'Below range':v>100?'Invalid example':'Within range',note:'Altitude, lung conditions and limitations of pulse oximeters can affect real results. An actual measurement and context are needed.'}
 };
+
+// Equal-size CATEGORY bands intentionally do not depict a linear measurement scale.
+// Marker selection follows the actual numeric cutoffs, including exact boundaries.
+const referenceBands={
+ 'Heart rate':[
+  ['yellow','Below','<60',v=>v<60],['green','Typical','60–100',v=>v>=60&&v<=100],['yellow','Above','>100',v=>v>100]],
+ 'Systolic blood pressure':[
+  ['yellow','Below','<90',v=>v<90],['green','Typical','90–<120',v=>v>=90&&v<120],['yellow','Elevated','120–<130',v=>v>=120&&v<130],['red','High','≥130',v=>v>=130]],
+ 'Diastolic blood pressure':[
+  ['yellow','Below','<60',v=>v<60],['green','Typical','60–<80',v=>v>=60&&v<80],['red','High','≥80',v=>v>=80]],
+ 'Sample glucose':[
+  ['yellow','Below','<70',v=>v<70],['green','Typical','70–<100',v=>v>=70&&v<100],['yellow','Elevated','100–<126',v=>v>=100&&v<126],['red','High','≥126',v=>v>=126]],
+ 'Sample total cholesterol':[
+  ['green','Desirable','<200',v=>v<200],['yellow','Borderline','200–<240',v=>v>=200&&v<240],['red','High','≥240',v=>v>=240]],
+ 'Sample triglycerides':[
+  ['green','Desirable','<150',v=>v<150],['yellow','Borderline','150–<200',v=>v>=150&&v<200],['red','High','≥200',v=>v>=200]],
+ 'Breathing rate':[
+  ['yellow','Below','<12',v=>v<12],['green','Typical','12–18',v=>v>=12&&v<=18],['yellow','Above','>18',v=>v>18]],
+ 'Oxygen saturation sample':[
+  ['red','Lower','≤92',v=>v<=92],['yellow','Below','>92–<95',v=>v>92&&v<95],['green','Typical','95–100',v=>v>=95&&v<=100]],
+ 'BMI':[
+  ['yellow','Underweight','<18.5',v=>v<18.5],['green','Reference','18.5–<25',v=>v>=18.5&&v<25],['yellow','Overweight','25–<30',v=>v>=25&&v<30],['red','Obesity','≥30',v=>v>=30]]
+};
+function referenceGauge(label,value){
+ const bands=referenceBands[label],n=Number(value);
+ if(!bands||!Number.isFinite(n)||n<0)return null;
+ const active=bands.findIndex(b=>b[3](n));
+ return active<0?null:{bands,active,color:bands[active][0],label:bands[active][1]};
+}
+function gaugeMarkup(label,value,unit,displayValue=value){
+ const g=referenceGauge(label,value);
+ if(!g)return '';
+ const spoken=g.bands.map((b,i)=>b[1]+' '+b[2]+(i===g.active?' (selected)':'')).join('; ');
+ return '<div class="reference-gauge" role="img" aria-label="'+escapeHtml(label+': '+displayValue+' '+unit+'. '+spoken+'. Category bands not to scale.')+'"><div class="gauge-caption"><span>Reference category</span><strong>'+escapeHtml(displayValue)+' '+escapeHtml(unit)+'</strong></div><div class="gauge-bands" style="--bands:'+g.bands.length+'" aria-hidden="true">'+g.bands.map((b,i)=>'<div class="gauge-cell '+b[0]+(i===g.active?' selected':'')+'"><div class="gauge-track">'+(i===g.active?'<span class="gauge-marker"></span>':'')+'</div><span class="gauge-name">'+escapeHtml(b[1])+'</span><span class="gauge-threshold">'+escapeHtml(b[2])+'</span></div>').join('')+'</div><small class="gauge-foot">Marker indicates the category · bands are not to scale.</small></div>';
+}
+function gaugeColorFor(row){return referenceGauge(row.label,row.value)?.color||'neutral'}
+
 const conceptDescriptions=[
  ['Heartbeats.','Arterial pressure during a heartbeat.','Arterial pressure between heartbeats.','Illustrates the strength of a pulse-shaped signal; it is not a measure of circulation or blood pressure.'],
  ['Blood sugar.','Total cholesterol.','Blood fats.','Illustrates energy-related activity, not calories, metabolism or a measured biological process.'],
@@ -170,16 +208,17 @@ function readingAnalysis(panel,row,index){
  return {range:demo?'Not applicable — fictional units':'No single comparison range for this sample',status:demo?'Demo only':'Context needed',tone:'neutral',meaning:conceptDescriptions[panel.module]?.[index]||'Illustrative sample.',analysis:demo?'This synthetic number has no clinical scale; neither a higher nor lower number establishes disease or health.':'This example lacks the specific measurement protocol and individual context needed to classify it.',note:''};
 }
 function reportAnalysisStats(r){
- const all=r.panels.flatMap(p=>p.readings.map((row,i)=>readingAnalysis(p,row,i)));
- return {within:all.filter(a=>a.tone==='within').length,outside:all.filter(a=>a.tone==='outside').length,neutral:all.filter(a=>a.tone==='neutral').length};
+ const all=r.panels.flatMap(p=>p.readings.map(row=>gaugeColorFor(row)));
+ const count=color=>all.filter(v=>v===color).length;
+ return {within:count('green'),yellow:count('yellow'),red:count('red'),outside:count('yellow')+count('red'),neutral:count('neutral')};
 }
 function reportAnalysisSummary(r){
- const s=reportAnalysisStats(r);
- return '<div class="analysis-summary"><h2>Report analysis</h2><div class="analysis-counts"><div><strong>'+s.within+'</strong><small>Within reference</small></div><div><strong>'+s.outside+'</strong><small>Outside reference</small></div><div><strong>'+s.neutral+'</strong><small>No comparison</small></div></div><p>These counts compare generated module readings against educational reference values, not your health. Individual blood pressure components are counted separately and glucose is compared only as a hypothetical fasting sample. Demo units have no medical reference range.</p><p><strong>Calculated BMI:</strong> '+fmt(r.profile.bmi)+' kg/m² · '+categories[band(r.profile.bmi)]+'<br><strong>Adult reference:</strong> 18.5 to less than 25 kg/m² (age 20+). BMI compares weight with height; it does not measure organ health or body composition.</p></div>';
+ const s=reportAnalysisStats(r),total=s.within+s.yellow+s.red+s.neutral,counts=[['green',s.within,'Within reference'],['yellow',s.yellow,'Outside / borderline'],['red',s.red,'High / lower band'],['neutral',s.neutral,'No comparison']];
+ return '<div class="analysis-summary"><h2>Report analysis</h2><div class="summary-bar" role="img" aria-label="'+escapeHtml(counts.map(c=>c[1]+' '+c[2]).join(', '))+'">'+counts.filter(c=>c[1]).map(c=>'<span class="'+c[0]+'" style="flex:'+c[1]+'"></span>').join('')+'</div><div class="analysis-counts">'+counts.map(c=>'<div class="'+c[0]+'"><strong>'+c[1]+'</strong><small>'+c[2]+'</small></div>').join('')+'</div><p>Colors compare generated numbers to reference categories, not health or urgency. Green is the stated reference, yellow is outside or borderline, red is a designated high or lower band, and gray has no applicable comparison. The bar counts '+total+' fictional module readings. Blood pressure components are counted separately; glucose assumes a fasting example.</p><p><strong>Calculated BMI:</strong> '+fmt(r.profile.bmi)+' kg/m² · '+categories[band(r.profile.bmi)]+'<br><strong>Adult reference:</strong> 18.5 to less than 25 kg/m² (age 20+). BMI compares weight with height; it does not measure organ health or body composition.</p>'+gaugeMarkup('BMI',r.profile.bmi,'kg/m²',r.profile.bmi.toFixed(2))+'<small>Calculated from entered measurements; colors show BMI categories only, not personal health.</small></div>';
 }
 function readingCard(panel,row,i){
- const a=readingAnalysis(panel,row,i);
- return '<article class="analysis-reading"><div class="report-head"><h4>'+escapeHtml(row.label)+'</h4><span class="analysis-status '+a.tone+'">'+escapeHtml(a.status)+'</span></div><p class="analysis-value">'+escapeHtml(row.value)+' <small>'+escapeHtml(row.unit)+'</small></p><p class="analysis-range"><strong>Reference:</strong> '+escapeHtml(a.range)+'</p><p><strong>What it means:</strong> '+escapeHtml(a.meaning)+'</p><p><strong>Analysis:</strong> '+escapeHtml(a.analysis)+'</p>'+(a.note?'<p class="muted"><strong>Real-world context:</strong> '+escapeHtml(a.note)+'</p>':'')+(a.source?'<a class="analysis-source" href="'+reportSources[a.source][1]+'" target="_blank" rel="noopener noreferrer">'+escapeHtml(reportSources[a.source][0])+'</a>':'')+'</article>';
+ const a=readingAnalysis(panel,row,i),g=gaugeColorFor(row);
+ return '<article class="analysis-reading"><div class="report-head"><h4>'+escapeHtml(row.label)+'</h4><span class="analysis-status '+g+'">'+escapeHtml(a.status)+'</span></div><p class="analysis-value">'+escapeHtml(row.value)+' <small>'+escapeHtml(row.unit)+'</small></p><p class="analysis-range"><strong>Reference:</strong> '+escapeHtml(a.range)+'</p>'+gaugeMarkup(row.label,row.value,row.unit)+'<p><strong>What it means:</strong> '+escapeHtml(a.meaning)+'</p><p><strong>Analysis:</strong> '+escapeHtml(a.analysis)+'</p>'+(a.note?'<p class="muted"><strong>Real-world context:</strong> '+escapeHtml(a.note)+'</p>':'')+(a.source?'<a class="analysis-source" href="'+reportSources[a.source][1]+'" target="_blank" rel="noopener noreferrer">'+escapeHtml(reportSources[a.source][0])+'</a>':'')+'</article>';
 }
 function reportSourceMarkup(){
  return '<details class="scan-result"><summary><strong>Educational reference sources</strong></summary><p>Ranges apply to typical adult examples under the stated conditions, not all people. They are not laboratory-specific reference intervals or personal targets.</p><ul class="detail-list">'+Object.values(reportSources).map(v=>'<li><a href="'+v[1]+'" target="_blank" rel="noopener noreferrer">'+escapeHtml(v[0])+'</a></li>').join('')+'</ul></details>';
