@@ -1,4 +1,4 @@
-const CACHE='plass-body-diagnostics-v13';
+const CACHE='plass-body-diagnostics-v14';
 const ASSETS=['./','./index.html','./simulation.js','./pdf-report.js','./manifest.json','./icon.svg','./icon-192.png','./icon-512.png','./icon-maskable.png'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>(key==='body-v1'||key.startsWith('plass-body-diagnostics-'))&&key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim())));
