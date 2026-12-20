@@ -156,6 +156,10 @@ function createDiagnosticPDF(report,selectedModule=0,selectedSignal='module:0'){
   ensure(42);paragraph(item[0],10,ink,80);paragraph(item[1],9,muted,90);y-=5;
  }
  if(cmd.length)pages.push(cmd);
+ return encodeDiagnosticPages(pages,W,H,M,muted);
+}
+function encodeDiagnosticPages(pages,W=612,H=792,M=42,muted=[.31,.42,.37]){
+ const color=c=>c.map(n=>Number(n.toFixed(2))).join(' ');
  // Page objects, standard PDF fonts, and byte-accurate xref table for ASCII streams.
  const objects=[null,'<< /Type /Catalog /Pages 2 0 R >>',null,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>'];
  const refs=[];
@@ -184,4 +188,73 @@ function downloadDiagnosticPDF(){
   setTimeout(()=>URL.revokeObjectURL(url),30000);
   if(status)status.textContent='PDF created locally. Check your browser downloads.';
  }catch(e){if(status)status.textContent='PDF could not be created. Please try again.';console.error(e)}
+}
+
+// Compact comparison summary. The individual reports retain organ-level and trend detail.
+function createComparisonPDF(a,b){
+ if(!a||!b||a.id===b.id)throw Error('Choose two different saved reports.');
+ const data=comparisonAnalysisData(a,b),W=612,H=792,M=42,R=570,ink=[.13,.22,.19],muted=[.31,.42,.37],green=[.20,.34,.29],pale=[.93,.96,.94];
+ const colors={blue:[.204,.498,.792],green:[.169,.612,.396],yellow:[.937,.749,.259],red:[.835,.298,.298],neutral:[.651,.702,.667]};
+ const num=n=>Number(n.toFixed(2)).toString(),color=c=>c.map(num).join(' ');
+ const ascii=v=>String(v??'').replace(/°/g,' deg').replace(/≥/g,'>=').replace(/≤/g,'<=').replace(/[–—−]/g,'-').replace(/→/g,' to ').replace(/·/g,' / ').replace(/[^\x20-\x7e]/g,' ');
+ const esc=v=>ascii(v).replace(/([\\()])/g,'\\$1');
+ let pages=[],cmd=[],y=0;
+ function txt(t,x,z,size=10,bold=false,c=ink){cmd.push('BT /'+(bold?'F2':'F1')+' '+size+' Tf '+color(c)+' rg '+num(x)+' '+num(z)+' Td ('+esc(t)+') Tj ET')}
+ function rect(x,z,w,h,c){cmd.push(color(c)+' rg '+[x,z,w,h].map(num).join(' ')+' re f')}
+ function stroke(x,z,w,h){cmd.push(color(ink)+' RG 1 w '+[x,z,w,h].map(num).join(' ')+' re S')}
+ function wrap(t,max=80){const result=[];let row='';for(const word of ascii(t).split(/\s+/)){if(!word)continue;if(row&&(row+' '+word).length>max){result.push(row);row=word}else row+=(row?' ':'')+word}if(row)result.push(row);return result}
+ function newPage(){if(cmd.length)pages.push(cmd);cmd=[];rect(0,738,W,54,green);txt('PLASS Body Diagnostics',M,759,19,true,[1,1,1]);txt('FICTIONAL COMPARISON  |  A #'+a.id+'  /  B #'+b.id,M,720,11,true,green);y=696}
+ function ensure(n){if(y-n<52)newPage()}
+ function para(t,size=10,c=muted){const lines=wrap(t,80);ensure(lines.length*(size+4)+7);for(const line of lines){txt(line,M,y,size,false,c);y-=size+4}}
+ function heading(t){ensure(64);rect(M,y-15,R-M,25,pale);txt(t,M+9,y-6,13,true,green);y-=34}
+ function mini(g,x,z,w){const width=w/g.bands.length;for(let i=0;i<g.bands.length;i++){rect(x+i*width,z,width-3,8,colors[g.bands[i][0]]);if(i===g.active)stroke(x+i*width-1,z-1,width-1,10)}}
+ function pairRow(p){
+  ensure(82);txt(p.label,M,y,11,true);y-=16;
+  txt('A: '+p.a+' '+p.unit,M,y,10,true);txt('B: '+p.b+' '+p.unit,M+270,y,10,true);y-=13;
+  mini(p.ga,M,y-7,235);mini(p.gb,M+270,y-7,235);y-=19;
+  txt(p.statusA,M,y,9,false);txt(p.statusB,M+270,y,9,false);y-=14;
+  txt('B - A: '+p.delta+' '+p.unit+' | '+p.transition,M,y,9,true,green);y-=18;
+ }
+ newPage();heading('Comparison analysis');
+ para('A: '+a.kind+' #'+a.id+' | '+a.date,10,ink);para('B: '+b.kind+' #'+b.id+' | '+b.date,10,ink);
+ para('This comparison uses two fictional snapshots. A to B is the selected direction, not necessarily chronological. No biological measurements were collected. Changes do not indicate health improvement, deterioration, or medical diagnoses.',10,green);
+ heading('Comparison coverage');
+ para(data.shared.length+' shared modules; '+(data.union.length-data.shared.length)+' included in just one report.',10,ink);
+ para(data.comparable.length+' shared reference readings; '+data.changed.length+' changed reference bands; '+data.unchanged+' remained in their band; '+data.unclassified+' shared readings have no applicable band.',10,ink);
+ para('Band transitions: '+data.into+' outside to within; '+data.out+' within to outside; '+data.different+' other band changes.',10,ink);
+ para(data.sameProfile?'Both reports use the same example body profile.':'The example height or weight differs between reports.',10);
+ para('Calculated BMI: A '+a.profile.bmi.toFixed(1)+' ('+categories[band(a.profile.bmi)]+'); B '+b.profile.bmi.toFixed(1)+' ('+categories[band(b.profile.bmi)]+'); B - A '+diffNumber(a.profile.bmi,b.profile.bmi,1)+'. The fictional module readings are independently generated.',10);
+ heading('Reference band changes');
+ if(!data.changed.length)para(data.comparable.length?'No shared comparable readings changed bands. This does not indicate stable health.':'No shared readings have reference comparisons.',10,ink);
+ else for(const entry of data.changed){ensure(95);txt(modules[entry.module],M,y,9,true,green);y-=13;pairRow(entry)}
+ for(const i of data.union){
+  const left=a.panels.find(v=>v.module===i),right=b.panels.find(v=>v.module===i);
+  heading(modules[i]);
+  if(!left||!right){para('Not comparable: included only in report '+(left?'A':'B')+'.');continue;}
+  const group=data.modulePairs.find(x=>x.module===i);
+  const bp=comparePairContext(left,right);
+  if(bp){para('Combined blood pressure pair: A '+bp.a+' ('+bp.aStatus+'); B '+bp.b+' ('+bp.bStatus+'). '+(bp.changed?'The example pair changed category.':'The example pair stayed in the same category.')+' The grouped pair is separate from the component counts.',10,ink);}
+  if(group.reference.length){for(const entry of group.reference)pairRow(entry)}
+  else para('No shared readings have applicable reference categories.',10);
+  const context=group.all.filter(x=>!x.reference);
+  if(context.length){
+   ensure(42);txt('Other shared example readings (numeric differences only)',M,y,10,true,green);y-=17;
+   for(const entry of context)para(entry.label+': A '+entry.a+' '+entry.unit+'; B '+entry.b+' '+entry.unit+'; B - A '+entry.delta+' '+entry.unit+'.',9);
+  }
+ }
+ heading('Scope of this summary');
+ para('This PDF includes shared module readings and reference-band comparisons. For organ signals, fictional game events, and saved trend charts, use each original full report or the in-app comparison.',10);
+ para('Reference category definitions are provided in the individual reports. The color indicators identify categories only, not medical urgency.',10);
+ if(cmd.length)pages.push(cmd);
+ return encodeDiagnosticPages(pages,W,H,M,muted);
+}
+function downloadComparisonPDF(){
+ const status=document.getElementById('comparisonPdfStatus');
+ try{
+  const a=reports.find(r=>r.id===compareA),b=reports.find(r=>r.id===compareB);
+  const bytes=createComparisonPDF(a,b),blob=new Blob([bytes],{type:'application/pdf'}),url=URL.createObjectURL(blob),link=document.createElement('a');
+  link.href=url;link.download='PLASS-Body-Diagnostics-Comparison-A'+a.id+'-B'+b.id+'.pdf';
+  document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+  if(status)status.textContent='Comparison PDF created locally. Check your browser downloads.';
+ }catch(e){if(status)status.textContent='Comparison PDF could not be created. Please choose two reports and try again.';console.error(e)}
 }
