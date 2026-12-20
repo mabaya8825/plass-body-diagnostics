@@ -538,6 +538,73 @@ function reportPage(r){
  return notice+'<div class="report-head"><strong>'+r.kind+' #'+r.id+'</strong><span class="pill">Fictional</span></div><p class="coverage">'+r.panels.length+' / '+modules.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' module readings · '+r.panels.reduce((total,panel)=>total+panel.organs.reduce((n,o)=>n+o.signals.length,0),0)+' organ demo signals</p><p class="muted">'+escapeHtml(r.date)+'</p><button class="wide" onclick="downloadDiagnosticPDF()">Download PDF report</button><button class="wide secondary" onclick="openComparison('+r.id+')" '+(reports.length<2?'disabled':'')+'>Compare with another report</button><p id="pdfStatus" class="muted" role="status"></p>'+(historyStatus?'<p class="muted" role="status">'+escapeHtml(historyStatus)+'</p>':'')+reportAnalysisSummary(r)+reportHighlightsMarkup(r)+'<p>Sample readings are fictional. Only the original spreadsheet scenarios have arbitrary game weights. A non-triggered event is not evidence of health.</p>'+(r.trend?.length?trendSection(true):'')+r.panels.map(panel=>'<div class="scan-result report-module" id="report-module-'+panel.module+'"><h3>'+modules[panel.module]+'</h3>'+panelMarkup(panel,true)+'<h4>Organs and structures</h4>'+organLinks(panel.module,r.id)+'<h4>Fictional events</h4>'+scenarioMarkup(r.events.filter(e=>e.module===panel.module))+'</div>').join('')+reportSourceMarkup()+'<p class="muted">'+(historyEnabled?'Local report saving is enabled; snapshots can survive a reload. Manage storage in History.':'Report history is stored only in this open session and is cleared when you reload.')+'</p><div class="actions"><button onclick="show(\'History\')">Report history</button><button class="secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">New scan</button></div>';
 }
 // Compare immutable session snapshots. Differences are arithmetic only.
+// Comparison analysis uses the same reference bands as an individual report.
+// The direction A -> B is selected by the viewer, not necessarily time order.
+function compareReferencePair(left,right,module){
+ if(!left||!right||left.label!==right.label||left.unit!==right.unit||!Number.isFinite(Number(left.value))||!Number.isFinite(Number(right.value)))return null;
+ const ga=referenceGauge(left.label,left.value),gb=referenceGauge(right.label,right.value);
+ const delta=readDifference(left,right),numeric=Number(right.value)-Number(left.value);
+ if(!ga||!gb)return {module,label:left.label,unit:left.unit,a:left.value,b:right.value,delta,numeric,reference:false};
+ const statusA=referenceReadings[left.label]?.classify(Number(left.value))||ga.label,statusB=referenceReadings[right.label]?.classify(Number(right.value))||gb.label;
+ const change=ga.active!==gb.active;
+ const transition=!change?'Same reference band':ga.color==='green'?'Moved outside reference':gb.color==='green'?'Moved within reference':'Changed outside-reference band';
+ return {module,label:left.label,unit:left.unit,a:left.value,b:right.value,delta,numeric,reference:true,ga,gb,statusA,statusB,change,transition};
+}
+function comparisonAnalysisData(a,b){
+ const aa=a.panels.map(p=>p.module),bb=b.panels.map(p=>p.module);
+ const shared=aa.filter(i=>bb.includes(i)).sort((x,y)=>x-y),union=[...new Set([...aa,...bb])].sort((x,y)=>x-y);
+ const modulePairs=shared.map(i=>{
+  const p=a.panels.find(v=>v.module===i),q=b.panels.find(v=>v.module===i);
+  const all=p.readings.map(r=>compareReferencePair(r,q.readings.find(v=>v.label===r.label),i)).filter(Boolean);
+  const reference=all.filter(r=>r.reference),changed=reference.filter(r=>r.change);
+  return {module:i,all,reference,changed,unclassified:all.filter(r=>!r.reference).length};
+ });
+ const all=modulePairs.flatMap(p=>p.all),comparable=all.filter(p=>p.reference);
+ const changed=comparable.filter(p=>p.change);
+ return {shared,union,modulePairs,all,comparable,changed,unchanged:comparable.length-changed.length,
+  into:changed.filter(p=>p.gb.color==='green').length,out:changed.filter(p=>p.ga.color==='green').length,
+  different:changed.filter(p=>p.ga.color!=='green'&&p.gb.color!=='green').length,
+  unclassified:all.filter(p=>!p.reference).length,
+  sameProfile:a.profile.m===b.profile.m&&a.profile.k===b.profile.k};
+}
+function miniReferenceBand(g){
+ if(!g)return '';
+ const alt=g.bands.map((v,i)=>v[1]+(i===g.active?' (selected)':'')).join(', ');
+ return '<div class="mini-reference" role="img" aria-label="'+escapeHtml(alt)+'">'+g.bands.map((v,i)=>'<span class="'+v[0]+(i===g.active?' selected':'')+'"></span>').join('')+'</div>';
+}
+function comparePairMarkup(p){
+ return '<article class="compare-reading-card"><div class="report-head"><h4>'+escapeHtml(p.label)+'</h4><span class="compare-transition '+(p.change?'changed':'')+'">'+escapeHtml(p.transition)+'</span></div><div class="compare-pair"><div><small>Report A</small><strong>'+escapeHtml(p.a)+' <small>'+escapeHtml(p.unit)+'</small></strong>'+miniReferenceBand(p.ga)+'<span class="analysis-status '+p.ga.color+'">'+escapeHtml(p.statusA)+'</span></div><div><small>Report B</small><strong>'+escapeHtml(p.b)+' <small>'+escapeHtml(p.unit)+'</small></strong>'+miniReferenceBand(p.gb)+'<span class="analysis-status '+p.gb.color+'">'+escapeHtml(p.statusB)+'</span></div></div><p class="comparison-difference"><strong>Difference (B − A):</strong> '+escapeHtml(p.delta)+' '+escapeHtml(p.unit)+'</p></article>';
+}
+function comparePairContext(left,right){
+ if(left.module!==0)return null;
+ const s1=exampleValue(left,'Systolic blood pressure'),d1=exampleValue(left,'Diastolic blood pressure'),s2=exampleValue(right,'Systolic blood pressure'),d2=exampleValue(right,'Diastolic blood pressure');
+ const a=exampleBP(s1,d1),b=exampleBP(s2,d2);
+ if(![s1,d1,s2,d2].every(Number.isFinite))return null;
+ return {a:s1+'/'+d1+' mmHg',b:s2+'/'+d2+' mmHg',aStatus:a.category,bStatus:b.category,aColor:a.color,bColor:b.color,changed:a.category!==b.category};
+}
+function comparisonSystemMarkup(left,right){
+ const all=left.readings.map(r=>compareReferencePair(r,right.readings.find(v=>v.label===r.label),left.module)).filter(Boolean),ref=all.filter(p=>p.reference),changed=ref.filter(p=>p.change);
+ const bp=comparePairContext(left,right);
+ let html='<div class="system-analysis"><h4>Reference category comparison</h4><p class="system-coverage">'+(ref.length?changed.length+' changed bands · '+(ref.length-changed.length)+' stayed in the same band': 'No shared readings with applicable reference categories')+'</p>';
+ if(bp)html+='<div class="compare-bp"><strong>Combined blood pressure pair</strong><div class="compare-pair"><div><small>A</small><strong>'+escapeHtml(bp.a)+'</strong><span class="analysis-status '+bp.aColor+'">'+escapeHtml(bp.aStatus)+'</span></div><div><small>B</small><strong>'+escapeHtml(bp.b)+'</strong><span class="analysis-status '+bp.bColor+'">'+escapeHtml(bp.bStatus)+'</span></div></div><p>'+ (bp.changed?'The simulated pair changed category.':'The simulated pair remained in the same category.')+' This grouped interpretation is separate from the individual-component counts.</p></div>';
+ if(ref.length)html+=ref.map(comparePairMarkup).join('');
+ else html+='<p>The numeric table below compares generated examples only. No clinical band comparison is available.</p>';
+ if(all.length>ref.length)html+='<p class="muted">'+(all.length-ref.length)+' shared reading(s) have no applicable reference comparison; their numeric differences are shown separately below.</p>';
+ return html+'</div>';
+}
+function jumpComparisonModule(i){
+ if(!Number.isInteger(i)||!modules[i])return;
+ compareModule=String(i);
+ const target=$('compareContent');if(!target)return;
+ target.innerHTML=comparisonContent();
+ $('compared-module-'+i)?.scrollIntoView({behavior:'smooth',block:'start'});
+}
+function comparisonOverview(a,b){
+ const d=comparisonAnalysisData(a,b);
+ const text=d.shared.length?(d.comparable.length?'Only shared readings with reference bands in both reports contribute to the category counts.':'The shared readings have no applicable reference categories; only numerical differences can be compared.'):'These scans have no shared body systems, so reference categories cannot be compared.';
+ return '<div class="comparison-insight"><h2>Comparison analysis</h2><div class="comparison-counts"><div><strong>'+d.comparable.length+'</strong><small>Shared reference readings</small></div><div><strong>'+d.changed.length+'</strong><small>Changed band</small></div><div><strong>'+d.unchanged+'</strong><small>Same band</small></div><div><strong>'+d.unclassified+'</strong><small>No band comparison</small></div></div><p>'+escapeHtml(text)+'</p><p><strong>Profile:</strong> '+(d.sameProfile?'Same entered height and weight in both examples.':'The entered height or weight differs between examples.')+' Fictional readings are generated independently of body measurements; their changes cannot be attributed to BMI, treatment or a real health change.</p>'+(d.changed.length?'<h3>Reference band changes</h3><div class="comparison-flow"><div><strong>'+d.into+'</strong><small>Outside → within</small></div><div><strong>'+d.out+'</strong><small>Within → outside</small></div><div><strong>'+d.different+'</strong><small>Other band change</small></div></div><div class="comparison-jumps">'+d.changed.map(p=>'<button class="comparison-jump" onclick="jumpComparisonModule('+p.module+')"><span><strong>'+escapeHtml(p.label)+'</strong><small>'+escapeHtml(modules[p.module])+' · '+escapeHtml(p.transition)+'</small></span><span class="jump-values"><span class="analysis-status '+p.ga.color+'">'+escapeHtml(p.a)+'</span><span aria-hidden="true">→</span><span class="analysis-status '+p.gb.color+'">'+escapeHtml(p.b)+'</span> <small>'+escapeHtml(p.unit)+'</small></span></button>').join('')+'</div>':d.comparable.length?'<p><strong>No reference bands changed.</strong> Numerical values may still differ; this is not evidence of stable health.</p>':'')+'<p class="muted">Direction is always A to B, even if A is the newer report. Band changes do not indicate medical improvement or deterioration.</p><button class="wide secondary" onclick="downloadComparisonPDF()">Download comparison summary PDF</button><p id="comparisonPdfStatus" class="muted" role="status"></p></div>';
+}
+
 let compareA=null,compareB=null,compareModule='all';
 function comparisonDefaults(){
  if(reports.length<2)return;
@@ -583,14 +650,14 @@ function comparedModule(a,b,i){
  const left=a.panels.find(p=>p.module===i),right=b.panels.find(p=>p.module===i);
  if(!left||!right)return '<div class="scan-result"><h3>'+modules[i]+'</h3><p class="muted">Not comparable: '+(!left&&!right?'not included in either report':!left?'not included in report A':'not included in report B')+'.</p></div>';
  const organIds=[...new Set([...(left.organs||[]),...(right.organs||[])].map(o=>o.id))];
- return '<div class="scan-result"><h3>'+modules[i]+'</h3>'+compareTable(compareReadingRows(left.readings,right.readings))+'<details class="compare-details"><summary>Organ signals ('+organIds.length+' structures)</summary>'+organIds.map(id=>{const o=organs.find(o=>o[0]===id),x=left.organs.find(v=>v.id===id),y=right.organs.find(v=>v.id===id);return '<h4>'+o[2]+'</h4>'+compareTable(compareReadingRows(x?.signals,y?.signals),'Demo signal / unit')}).join('')+'</details><details class="compare-details"><summary>Fictional event comparison</summary>'+eventComparison(a,b,i)+'</details></div>';
+ return '<div class="scan-result report-module" id="compared-module-'+i+'"><h3>'+modules[i]+'</h3>'+comparisonSystemMarkup(left,right)+compareTable(compareReadingRows(left.readings,right.readings))+'<details class="compare-details"><summary>Organ signals ('+organIds.length+' structures)</summary>'+organIds.map(id=>{const o=organs.find(o=>o[0]===id),x=left.organs.find(v=>v.id===id),y=right.organs.find(v=>v.id===id);return '<h4>'+o[2]+'</h4>'+compareTable(compareReadingRows(x?.signals,y?.signals),'Demo signal / unit')}).join('')+'</details><details class="compare-details"><summary>Fictional event comparison</summary>'+eventComparison(a,b,i)+'</details></div>';
 }
 function comparisonContent(){
  const a=reports.find(r=>r.id===compareA),b=reports.find(r=>r.id===compareB);
  if(!a||!b||a.id===b.id)return '<p class="notice">Select two different saved reports.</p>';
  const includedA=a.panels.map(p=>p.module),includedB=b.panels.map(p=>p.module),shared=includedA.filter(i=>includedB.includes(i)),union=[...new Set([...includedA,...includedB])];
  const metrics=[['Height (cm)',a.profile.m*100,b.profile.m*100],['Weight (lb)',a.profile.k/.45359237,b.profile.k/.45359237],['Calculated BMI',a.profile.bmi,b.profile.bmi]];
- return '<div class="compare-summary"><p><strong>A · #'+a.id+' '+a.kind+'</strong><br><small>'+escapeHtml(a.date)+'</small></p><p><strong>B · #'+b.id+' '+b.kind+'</strong><br><small>'+escapeHtml(b.date)+'</small></p></div><p class="coverage">'+shared.length+' shared modules · '+(union.length-shared.length)+' included in only one report</p><p class="notice">Positive and negative differences are arithmetic only. These fictional readings do not indicate improvement, deterioration, diagnosis or health status. The reports may use different example body profiles.</p><h2>Example body profile</h2>'+compareTable(metrics.map(([label,x,y])=>({label,a:x.toFixed(1),b:y.toFixed(1),delta:diffNumber(x.toFixed(1),y.toFixed(1))})),'Measurement')+'<p class="muted">A: '+categories[band(a.profile.bmi)]+' · B: '+categories[band(b.profile.bmi)]+'</p><h2>Module comparison</h2><label>Filter module<select id="compareModule" onchange="compareFilter()"><option value="all">All modules included in either report</option>'+union.slice().sort((x,y)=>x-y).map(i=>'<option value="'+i+'" '+(String(i)===compareModule?'selected':'')+'>'+modules[i]+(shared.includes(i)?'':' (one report only)')+'</option>').join('')+'</select></label>'+(shared.length?'':'<p class="muted">There are no shared modules. Only the example body profile can be compared.</p>')+(compareModule==='all'?union.slice().sort((x,y)=>x-y):union.includes(Number(compareModule))?[Number(compareModule)]:union.slice().sort((x,y)=>x-y)).map(i=>comparedModule(a,b,i)).join('');
+ return '<div class="compare-summary"><p><strong>A · #'+a.id+' '+a.kind+'</strong><br><small>'+escapeHtml(a.date)+'</small></p><p><strong>B · #'+b.id+' '+b.kind+'</strong><br><small>'+escapeHtml(b.date)+'</small></p></div><p class="coverage">'+shared.length+' shared modules · '+(union.length-shared.length)+' included in only one report</p><p class="notice">Positive and negative differences are arithmetic only. These fictional readings do not indicate improvement, deterioration, diagnosis or health status.</p>'+comparisonOverview(a,b)+'<h2>Example body profile</h2>'+compareTable(metrics.map(([label,x,y])=>({label,a:x.toFixed(1),b:y.toFixed(1),delta:diffNumber(x.toFixed(1),y.toFixed(1))})),'Measurement')+'<p class="muted">A: '+categories[band(a.profile.bmi)]+' · B: '+categories[band(b.profile.bmi)]+'</p><h2>Module comparison</h2><label>Filter module<select id="compareModule" onchange="compareFilter()"><option value="all">All modules included in either report</option>'+union.slice().sort((x,y)=>x-y).map(i=>'<option value="'+i+'" '+(String(i)===compareModule?'selected':'')+'>'+modules[i]+(shared.includes(i)?'':' (one report only)')+'</option>').join('')+'</select></label>'+(shared.length?'':'<p class="muted">There are no shared modules. Only the example body profile can be compared.</p>')+(compareModule==='all'?union.slice().sort((x,y)=>x-y):union.includes(Number(compareModule))?[Number(compareModule)]:union.slice().sort((x,y)=>x-y)).map(i=>comparedModule(a,b,i)).join('');
 }
 function comparisonPage(){
  if(reports.length<2)return notice+'<p>Save at least two fictional scans or dashboard snapshots to compare.</p><button class="wide" onclick="show(\'Full Body Scan\')">Run a scan</button><button class="wide secondary" onclick="show(\'History\')">Report history</button>';
