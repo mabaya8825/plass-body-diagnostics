@@ -3,7 +3,7 @@
 function createDiagnosticPDF(report,selectedModule=0,selectedSignal='module:0'){
  if(!report||!report.panels?.length)throw Error('No saved report to export.');
  const W=612,H=792,M=42,R=570,green=[.20,.34,.29],ink=[.13,.22,.19],muted=[.31,.42,.37],pale=[.93,.96,.94],rule=[.82,.88,.84];
- const ascii=v=>String(v??'').replace(/°/g,' deg').replace(/[–—−]/g,'-').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/·/g,' / ').replace(/[^\x20-\x7e]/g,' ');
+ const ascii=v=>String(v??'').replace(/°/g,' deg').replace(/≥/g,'>=').replace(/≤/g,'<=').replace(/[–—−]/g,'-').replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/·/g,' / ').replace(/[^\x20-\x7e]/g,' ');
  const esc=v=>ascii(v).replace(/([\\()])/g,'\\$1');
  const num=n=>Number(n.toFixed(2)).toString();
  const color=c=>c.map(num).join(' ');
@@ -21,6 +21,25 @@ function createDiagnosticPDF(report,selectedModule=0,selectedSignal='module:0'){
  function ensure(space){if(y-space<50)fresh()}
  function section(title){ensure(36);rect(M,y-15,R-M,25,pale);text(title,M+9,y-6,13,true,green);y-=34}
  function row(label,value){text(label,M+5,y,10,false);text(value,365,y,10,true);line(M+5,y-5,R-5,y-5);y-=17}
+
+ const gaugeColors={green:[.169,.612,.396],yellow:[.937,.749,.259],red:[.835,.298,.298],neutral:[.651,.702,.667]};
+ function gaugePDF(label,value){
+  const g=referenceGauge(label,value);if(!g)return;
+  const width=(R-M)/g.bands.length;
+  for(let i=0;i<g.bands.length;i++){
+   const b=g.bands[i],x=M+i*width;
+   rect(x+2,y-12,width-4,10,gaugeColors[b[0]]);
+   if(i===g.active){
+    const mid=x+width/2;
+    cmd.push(color(ink)+' rg '+num(mid-5)+' '+num(y+8)+' m '+num(mid+5)+' '+num(y+8)+' l '+num(mid)+' '+num(y)+' l h f');
+    line(x+2,y-14,x+width-2,y-14,ink,1.5);
+   }
+   text(b[1]+(i===g.active?' *':''),x+5,y-25,9,i===g.active,ink);
+   text(b[2],x+5,y-37,9,i===g.active,ink);
+  }
+  text('* Selected category; bands are not to scale.',M,y-50,8,false,muted);y-=60;
+ }
+
  fresh();
  text(report.kind+' #'+report.id,M,y,20,true);y-=25;
  paragraph('Created: '+report.date,10);
@@ -39,11 +58,14 @@ function createDiagnosticPDF(report,selectedModule=0,selectedSignal='module:0'){
  section('Educational report analysis');
  const stats=reportAnalysisStats(report);
  row('Within educational reference',String(stats.within));
- row('Outside educational reference',String(stats.outside));
+ row('Outside / borderline (yellow)',String(stats.yellow));
+ row('High / lower band (red)',String(stats.red));
  row('No applicable comparison',String(stats.neutral));
- paragraph('Counts refer to generated module readings only. Blood pressure components are counted separately; glucose is interpreted as a hypothetical fasting sample.',10,muted,80);
+ const countBands=[['green',stats.within],['yellow',stats.yellow],['red',stats.red],['neutral',stats.neutral]],total=countBands.reduce((n,v)=>n+v[1],0);let xpos=M;
+ if(total){ensure(22);for(const [key,n] of countBands){const w=(R-M)*n/total;if(w)rect(xpos,y-10,w,10,gaugeColors[key]);xpos+=w;}y-=20;}
+ paragraph('Colors show reference categories, not medical urgency or personal health. Counts refer to fictional module readings. Blood pressure components are counted separately; glucose assumes a fasting example.',10,muted,80);
  paragraph('Adult BMI reference (age 20+): 18.5 to less than 25 kg/m2. BMI compares weight to height and does not measure organ health or body composition.',10,muted,80);
- y-=12;
+ ensure(70);gaugePDF('BMI',report.profile.bmi);y-=12;
  for(const panel of report.panels){
   const modEvents=report.events.filter(e=>e.module===panel.module),organRows=panel.organs||[];
   ensure(170);
@@ -53,9 +75,10 @@ function createDiagnosticPDF(report,selectedModule=0,selectedSignal='module:0'){
    const fields=['Reference: '+a.range,'What it means: '+a.meaning,'Analysis: '+a.analysis+(a.note?' '+a.note:'')];
    if(a.source)fields.push('Source: '+reportSources[a.source][0]);
    const count=fields.reduce((n,t)=>n+wrap(t,80).length,0);
-   ensure(30+count*13);
+   ensure(40+count*13+(referenceGauge(reading.label,reading.value)?60:0));
    text(reading.label+'  |  '+reading.value+' '+reading.unit,M,y,11,true,green);y-=15;
    text('Status: '+a.status,M,y,10,true);y-=15;
+   gaugePDF(reading.label,reading.value);
    for(const field of fields)paragraph(field,9,muted,80);
    line(M,y,R,y);y-=9;
   }
