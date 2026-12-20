@@ -44,8 +44,72 @@ function updateScanStage(indices,position){
  $('scanStatus').textContent='Simulating '+modules[i]+' ('+(position+1)+'/'+indices.length+')';
  indices.forEach((id,j)=>{const stage=$('stage-'+id),label=$('stageText-'+id);if(stage)stage.className=j<position?'done':j===position?'active':'';if(label)label.textContent=j<position?'Done':j===position?'Scanning':'Waiting'});
 }
+// Educational organ and structure catalog; all demo signal values are synthetic.
+const organs=[
+ ['heart',0,'Heart','Chest','Pumps blood through the circulatory system.','Contraction signal','Rhythm signal'],
+ ['arteries',0,'Arteries','Throughout body','Carry blood away from the heart.','Flow signal','Wall motion signal'],
+ ['veins',0,'Veins','Throughout body','Return blood toward the heart.','Return flow signal','Valve motion signal'],
+ ['liver',1,'Liver','Upper abdomen','Processes nutrients and produces bile.','Nutrient processing demo','Bile signal demo'],
+ ['pancreas',1,'Pancreas','Upper abdomen','Produces digestive enzymes and hormones involved in glucose regulation.','Enzyme signal demo','Hormone release demo'],
+ ['muscles',2,'Skeletal muscles','Arms and legs','Contract to move the skeleton.','Contraction demo','Coordination demo'],
+ ['bones',2,'Bones','Throughout body','Support the body and protect organs.','Structure signal demo','Load signal demo'],
+ ['joints',2,'Joints','Throughout body','Connect bones and allow movement.','Mobility demo','Movement signal demo'],
+ ['lungs',3,'Lungs','Chest','Exchange oxygen and carbon dioxide.','Expansion demo','Airflow demo'],
+ ['diaphragm',3,'Diaphragm','Lower chest','A muscle that helps move air into and out of the lungs.','Movement demo','Rhythm demo'],
+ ['brain',4,'Brain','Head','Processes information and coordinates many body functions.','Response signal demo','Activity signal demo'],
+ ['spinal-cord',4,'Spinal cord','Back','Carries signals between the brain and much of the body.','Transmission demo','Response demo'],
+ ['nerves',4,'Peripheral nerves','Throughout body','Carry signals between body tissues and the central nervous system.','Signal timing demo','Response demo'],
+ ['stomach',5,'Stomach','Upper abdomen','Mixes food with digestive juices.','Mixing signal demo','Motility demo'],
+ ['small-intestine',5,'Small intestine','Abdomen','Digests food and absorbs many nutrients.','Movement demo','Absorption signal demo'],
+ ['large-intestine',5,'Large intestine','Abdomen','Absorbs water and helps form stool.','Movement demo','Fluid signal demo'],
+ ['gallbladder',5,'Gallbladder','Upper abdomen','Stores and releases bile.','Storage signal demo','Release signal demo'],
+ ['kidneys',6,'Kidneys','Lower back','Filter blood and help regulate fluid balance.','Filtration demo','Fluid balance demo'],
+ ['bladder',6,'Urinary bladder','Pelvis','Stores urine before it leaves the body.','Storage signal demo','Flow demo'],
+ ['thyroid',7,'Thyroid gland','Neck','Produces hormones involved in regulating metabolism.','Hormone signal demo','Release rhythm demo'],
+ ['adrenal',7,'Adrenal glands','Above kidneys','Produce hormones involved in stress response and other functions.','Hormone signal demo','Rhythm demo'],
+ ['pituitary',7,'Pituitary gland','Head','Releases hormones that regulate several body processes.','Release signal demo','Rhythm demo'],
+ ['spleen',8,'Spleen','Upper abdomen','Filters blood and supports immune function.','Filtering demo','Defense signal demo'],
+ ['thymus',8,'Thymus','Upper chest','Supports development of certain immune cells.','Cell activity demo','Defense signal demo'],
+ ['marrow',8,'Bone marrow','Inside bones','Produces blood cells, including immune cells.','Cell production demo','Activity signal demo'],
+ ['lymph-nodes',9,'Lymph nodes','Throughout body','Filter lymph and support immune responses.','Filtering demo','Flow signal demo'],
+ ['lymph-vessels',9,'Lymphatic vessels','Throughout body','Transport lymph through the body.','Flow demo','Drainage signal demo'],
+ ['skin',10,'Skin','Body surface','Forms a protective barrier and helps regulate body temperature.','Surface signal demo','Barrier signal demo'],
+ ['sweat-glands',10,'Sweat glands','Skin','Produce sweat, which helps cool the body.','Secretion demo','Surface signal demo'],
+ ['ovaries',11,'Ovaries','Pelvis','Produce egg cells and reproductive hormones.','Hormone signal demo','Rhythm signal demo'],
+ ['uterus',11,'Uterus','Pelvis','A muscular organ that can support pregnancy.','Tissue signal demo','Motion signal demo'],
+ ['testes',11,'Testes','Scrotum','Produce sperm cells and reproductive hormones.','Hormone signal demo','Tissue signal demo'],
+ ['prostate',11,'Prostate','Pelvis','Produces fluid that contributes to semen.','Secretion demo','Tissue signal demo']
+];
+let organFilter='all',organQuery='',selectedOrgan=null,organReportId=null,organReturn='Organ Library';
+function organSamples(module){
+ return organs.filter(o=>o[1]===module).map(o=>({id:o[0],signals:[o[5],o[6]].map(label=>({label,value:(20+Math.random()*70).toFixed(0),unit:'demo units'}))}));
+}
+function organLinks(module,reportId=null){
+ return '<div class="organ-links">'+organs.filter(o=>o[1]===module).map(o=>'<button class="secondary organ-link" onclick="openOrgan(\''+o[0]+'\','+(reportId===null?'null':reportId)+')">'+o[2]+'</button>').join('')+'</div>';
+}
+function organLibrary(){
+ return notice+'<p>Explore '+organs.length+' organs and structures across '+modules.length+' modules. The catalog describes body structures, not your personal anatomy. Reproductive profiles are examples and do not assume which organs you have.</p><label>Filter by module<select id="organFilter" onchange="filterOrgans()"><option value="all">All modules</option>'+modules.map((m,i)=>'<option value="'+i+'" '+(String(i)===organFilter?'selected':'')+'>'+m+'</option>').join('')+'</select></label><label>Search organs and structures<input id="organSearch" type="search" value="'+escapeHtml(organQuery)+'" placeholder="Search e.g. heart, liver, brain" oninput="filterOrgans()"></label><div id="organResults">'+organResults()+'</div>';
+}
+function organResults(){
+ const q=organQuery.trim().toLowerCase();
+ const list=organs.filter(o=>(organFilter==='all'||o[1]===Number(organFilter))&&(!q||[o[2],o[3],modules[o[1]]].join(' ').toLowerCase().includes(q)));
+ return '<p class="muted">'+list.length+' matching profiles</p>'+list.map(o=>'<button class="organ-card secondary" onclick="openOrgan(\''+o[0]+'\')"><strong>'+o[2]+'</strong><span>'+modules[o[1]]+' · '+o[3]+'</span></button>').join('')+(list.length?'':'<p>No matching organs or structures.</p>');
+}
+function filterOrgans(){organFilter=$('organFilter').value;organQuery=$('organSearch').value;$('organResults').innerHTML=organResults()}
+function openOrgan(id,reportId=null){
+ const organ=organs.find(o=>o[0]===id);if(!organ)return;
+ selectedOrgan=organ;organReportId=reportId;organReturn=currentPage==='Reports'?'Reports':currentPage==='Diagnostics'?'Diagnostics':'Organ Library';
+ show('Organ Profile');window.scrollTo(0,0);
+}
+function organProfile(){
+ if(!selectedOrgan)return organLibrary();
+ const o=selectedOrgan,m=o[1];
+ const report=organReportId===null?reports.find(r=>r.panels.some(p=>p.module===m)):reports.find(r=>r.id===organReportId);
+ const panel=report?.panels.find(p=>p.module===m),sample=panel?.organs?.find(v=>v.id===o[0]);
+ return notice+'<button class="secondary" onclick="show(organReturn)">‹ Back</button><h2>'+o[2]+'</h2><p class="muted">'+modules[m]+' · '+o[3]+'</p><h3>Function</h3><p>'+o[4]+'</p><div class="scan-result"><h3>Organ demo signals</h3>'+(sample?'<p class="sample-label">Saved fictional sample · report #'+report.id+'</p><dl class="reading-grid">'+sample.signals.map(v=>'<div><dt>'+v.label+'</dt><dd>'+v.value+' <small>'+v.unit+'</small></dd></div>').join('')+'</dl><p class="muted">Generated demo units are arbitrary, with no clinical reference range.</p>':'<p>No saved fictional sample for this organ yet. Run its module to generate one.</p>')+'</div>'+(panel?'<div class="scan-result"><h3>Related module context</h3><p class="muted">These are shared '+modules[m]+' module readings, not measurements of this individual organ.</p>'+panelMarkup(panel)+'</div>':'')+'<button class="wide" onclick="selectModule('+m+')" '+(!ready()?'disabled':'')+'>Simulate '+modules[m]+' module</button>'+prerequisites()+'<button class="wide secondary" onclick="show(\'Organ Library\')">Browse organ library</button>';
+}
 function samplePanels(indices=modules.map((_,i)=>i)){
- return indices.map(i=>({module:i,readings:modulePanels[i].readings.map(([label,unit,min,max,dp])=>({label,unit,value:(min+Math.random()*(max-min)).toFixed(dp)}))}));
+ return indices.map(i=>({module:i,organs:organSamples(i),readings:modulePanels[i].readings.map(([label,unit,min,max,dp])=>({label,unit,value:(min+Math.random()*(max-min)).toFixed(dp)}))}));
 }
 function panelMarkup(panel){
  return '<p class="muted">'+modulePanels[panel.module].focus+'</p><p class="sample-label">Generated example readings — not your readings</p><dl class="reading-grid">'+panel.readings.map(row=>'<div><dt>'+row.label+'</dt><dd>'+row.value+' <small>'+row.unit+'</small></dd></div>').join('')+'</dl>';
@@ -92,12 +156,14 @@ function show(p){
  if(standardPages[p]){main.innerHTML=standardPages[p];return}
  let body='';
  switch(p){
- case 'Welcome': body='<h2>Explore a future wearable diagnostic system</h2>'+notice+'<p>Connect eleven virtual sensors, enter an adult example profile, then watch a full-body scan and explore fictional results.</p><div class="actions"><button onclick="show(\'Calibration\')">Begin calibration</button><button class="secondary" onclick="show(\'Live Dashboard\')">Live Dashboard</button></div><button class="wide secondary" onclick="installStandard()">Install App</button><p data-install-note class="muted">Use your browser menu if installation is not offered.</p>';break;
+ case 'Welcome': body='<h2>Explore a future wearable diagnostic system</h2>'+notice+'<p>Connect eleven virtual sensors, enter an adult example profile, then watch a full-body scan and explore fictional results.</p><div class="actions"><button onclick="show(\'Calibration\')">Begin calibration</button><button class="secondary" onclick="show(\'Live Dashboard\')">Live Dashboard</button></div><button class="wide secondary" onclick="show(\'Organ Library\')">Explore organ library</button><button class="wide secondary" onclick="installStandard()">Install App</button><p data-install-note class="muted">Use your browser menu if installation is not offered.</p>';break;
  case 'Calibration':body=calibration();break;
  case 'Body Profile':body=profilePage();break;
  case 'Body Mapping':body=notice+bodyVisual()+ '<p>Green markers represent connected virtual sensors. Gray markers are offline.</p>'+names.map((n,i)=>'<div class="sensor-status"><span class="dot '+(checked.has(i)?'on':'')+'"></span>'+n+'</div>').join('')+'<button class="wide" onclick="scanSelection=null;show(\'Full Body Scan\')">Continue to Full Body Scan</button>';break;
  case 'Full Body Scan':body=scanPage();break;
  case 'Diagnostics':body=diagnosticsPage();break;
+ case 'Organ Library':body=organLibrary();break;
+ case 'Organ Profile':body=organProfile();break;
  case 'Live Dashboard':body=dashboard();break;
  case 'Reports':body=reportPage(activeReport);break;
  case 'History':body=historyPage();break;
@@ -144,7 +210,7 @@ function events(){
  return matrix.map(([name,weights,module])=>({name,module,weight:weights[i],triggered:Math.random()*100<weights[i]}))
 }
 function diagnosticsPage(){
- return notice+'<p>Select one of twelve modules to generate a standalone fictional readings report, or scan all twelve at once.</p>'+prerequisites()+modules.map((m,i)=>'<div class="scan-result"><h3>'+m+'</h3><p class="muted">'+modulePanels[i].focus+'</p><p>'+modulePanels[i].readings.length+' example readings</p><button class="wide secondary" onclick="selectModule('+i+')" '+(!ready()?'disabled':'')+'>Simulate '+m+'</button></div>').join('')+'<button class="wide" onclick="scanSelection=null;show(\'Full Body Scan\')">Scan all twelve modules</button>';
+ return notice+'<p>Select one of twelve modules to generate a standalone fictional readings report, or scan all twelve at once.</p>'+prerequisites()+modules.map((m,i)=>'<div class="scan-result"><h3>'+m+'</h3><p class="muted">'+modulePanels[i].focus+'</p><p>'+modulePanels[i].readings.length+' example readings</p>'+organLinks(i)+'<button class="wide secondary" onclick="selectModule('+i+')" '+(!ready()?'disabled':'')+'>Simulate '+m+'</button></div>').join('')+'<button class="wide" onclick="scanSelection=null;show(\'Full Body Scan\')">Scan all twelve modules</button>';
 }
 function selectModule(i){if(!ready()||!Number.isInteger(i)||i<0||i>=modules.length)return;scanSelection=i;show('Full Body Scan')}
 function scanPage(){
@@ -168,9 +234,9 @@ function cancelScan(){clearInterval(scanTimer);scanTimer=null;scanProgress=0;sho
 function saveReport(e,kind,panels=samplePanels()){activeReport={id:reports.length+1,date:new Date().toLocaleString(),kind,profile:{...profile},events:e,panels:JSON.parse(JSON.stringify(panels))};reports.unshift(activeReport);return activeReport}
 function reportPage(r){
  if(!r)return notice+'<p>No fictional report yet.</p><button class="wide" onclick="scanSelection=null;show(\'Full Body Scan\')">Run full body scan</button>';
- return notice+'<div class="report-head"><strong>'+r.kind+' #'+r.id+'</strong><span class="pill">Fictional</span></div><p class="coverage">'+r.panels.length+' / '+modules.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' sample readings</p><p class="muted">'+escapeHtml(r.date)+'</p><p>Example BMI: <strong>'+fmt(r.profile.bmi)+'</strong> · '+categories[band(r.profile.bmi)]+'</p><p>Sample readings are fictional. Only the original spreadsheet scenarios have arbitrary game weights. A non-triggered event is not evidence of health.</p>'+r.panels.map(panel=>'<div class="scan-result"><h3>'+modules[panel.module]+'</h3>'+panelMarkup(panel)+'<h4>Fictional events</h4>'+scenarioMarkup(r.events.filter(e=>e.module===panel.module))+'</div>').join('')+'<p class="muted">Report history is stored only in this open session and is cleared when you reload.</p><div class="actions"><button onclick="show(\'History\')">Report history</button><button class="secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">New scan</button></div>';
+ return notice+'<div class="report-head"><strong>'+r.kind+' #'+r.id+'</strong><span class="pill">Fictional</span></div><p class="coverage">'+r.panels.length+' / '+modules.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' module readings · '+r.panels.reduce((total,panel)=>total+panel.organs.reduce((n,o)=>n+o.signals.length,0),0)+' organ demo signals</p><p class="muted">'+escapeHtml(r.date)+'</p><p>Example BMI: <strong>'+fmt(r.profile.bmi)+'</strong> · '+categories[band(r.profile.bmi)]+'</p><p>Sample readings are fictional. Only the original spreadsheet scenarios have arbitrary game weights. A non-triggered event is not evidence of health.</p>'+r.panels.map(panel=>'<div class="scan-result"><h3>'+modules[panel.module]+'</h3>'+panelMarkup(panel)+'<h4>Organs and structures</h4>'+organLinks(panel.module,r.id)+'<h4>Fictional events</h4>'+scenarioMarkup(r.events.filter(e=>e.module===panel.module))+'</div>').join('')+'<p class="muted">Report history is stored only in this open session and is cleared when you reload.</p><div class="actions"><button onclick="show(\'History\')">Report history</button><button class="secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">New scan</button></div>';
 }
-function historyPage(){return notice+(reports.length?reports.map(r=>'<div class="scan-result"><strong>'+r.kind+' #'+r.id+'</strong><p>'+escapeHtml(r.date)+'</p><p class="muted">'+r.panels.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' fictional readings</p><button class="wide secondary" onclick="openReport('+r.id+')">View fictional report</button></div>').join('')+'<button class="wide secondary" onclick="clearReports()">Clear session history</button>':'<p>No fictional reports in this session.</p>')}
+function historyPage(){return notice+(reports.length?reports.map(r=>'<div class="scan-result"><strong>'+r.kind+' #'+r.id+'</strong><p>'+escapeHtml(r.date)+'</p><p class="muted">'+r.panels.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' module readings · '+r.panels.reduce((total,panel)=>total+panel.organs.reduce((n,o)=>n+o.signals.length,0),0)+' organ demo signals</p><button class="wide secondary" onclick="openReport('+r.id+')">View fictional report</button></div>').join('')+'<button class="wide secondary" onclick="clearReports()">Clear session history</button>':'<p>No fictional reports in this session.</p>')}
 function clearReports(){if(confirm('Clear all fictional reports in this session?')){reports=[];activeReport=null;show('History')}}
 function openReport(id){activeReport=reports.find(r=>r.id===id);show('Reports')}
 function dashboard(){
