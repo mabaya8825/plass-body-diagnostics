@@ -139,6 +139,72 @@ let checked=new Set(),profile=null,draft={units:'us',h:'',hin:'',w:''},reports=[
 const $=id=>document.getElementById(id);
 const fmt=n=>Number(n).toFixed(1);
 const escapeHtml=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Trend samples are session-only and derived from the same generated dashboard panels.
+let trends=[],monitorRate=5000,trendModule=0,trendSignal='module:0',trendReportModule=0,trendReportSignal='module:0';
+const MAX_TREND=24;
+function trendChoices(module){
+ const readings=modulePanels[module].readings.map((row,j)=>({key:'module:'+j,label:row[0],unit:row[1]}));
+ const organReadings=organs.filter(o=>o[1]===module).flatMap(o=>[o[5],o[6]].map((label,j)=>({key:o[0]+':'+j,label:o[2]+' — '+label,unit:'demo units'})));
+ return readings.concat(organReadings);
+}
+function trendValue(panel,key){
+ if(!panel)return null;
+ const [id,index]=key.split(':');return Number(id==='module'?panel.readings[+index]?.value:panel.organs.find(o=>o.id===id)?.signals[+index]?.value);
+}
+function resetTrends(){trends=[];lastPanels=null;lastEvents=null;cycle=0}
+function driftPanel(next,previous){
+ if(!previous)return next;
+ function smooth(rows,old){return rows.map((row,i)=>{const before=Number(old[i]?.value),after=Number(row.value);const dp=(row.value.split('.')[1]||'').length;return {...row,value:(Number.isFinite(before)?before+(after-before)*.55:after).toFixed(dp)}})}
+ return next.map(panel=>{const old=previous.find(p=>p.module===panel.module);if(!old)return panel;return {...panel,readings:smooth(panel.readings,old.readings),organs:panel.organs.map(o=>({...o,signals:smooth(o.signals,old.organs.find(v=>v.id===o.id)?.signals||[])}))}});
+}
+function recordTrend(){
+ trends.push({time:Date.now(),cycle,panels:JSON.parse(JSON.stringify(lastPanels))});
+ if(trends.length>MAX_TREND)trends.shift();
+}
+function trendControls(report=false){
+ const m=report?trendReportModule:trendModule,key=report?trendReportSignal:trendSignal,prefix=report?'report':'live';
+ return '<div class="trend-controls"><label>Module<select id="'+prefix+'TrendModule" onchange="changeTrendModule('+report+')">'+modules.map((name,i)=>'<option value="'+i+'" '+(i===m?'selected':'')+'>'+name+'</option>').join('')+'</select></label><label>Signal<select id="'+prefix+'TrendSignal" onchange="changeTrendSignal('+report+')">'+trendChoices(m).map(v=>'<option value="'+v.key+'" '+(v.key===key?'selected':'')+'>'+v.label+'</option>').join('')+'</select></label></div>';
+}
+function trendGraph(data,module,key){
+ const option=trendChoices(module).find(o=>o.key===key)||trendChoices(module)[0];
+ const points=data.map(t=>({time:t.time,cycle:t.cycle,value:trendValue(t.panels.find(p=>p.module===module),option.key)})).filter(p=>Number.isFinite(p.value));
+ if(!points.length)return '<div class="trend-empty">No sample history yet. Start virtual monitoring to display a trend.</div>';
+ const vals=points.map(p=>p.value),rawMin=Math.min(...vals),rawMax=Math.max(...vals);
+ const pad=Math.max((rawMax-rawMin)*.15,Math.abs(rawMax)*.015,.5),low=rawMin-pad,high=rawMax+pad;
+ const x=i=>44+(points.length===1?0:i/(points.length-1))*260,y=v=>16+(high-v)/(high-low)*112;
+ const fmtAxis=v=>Number(v.toFixed(2)).toString(),last=points[points.length-1];
+ const line=points.map((p,i)=>x(i).toFixed(2)+','+y(p.value).toFixed(2)).join(' ');
+ const grid=[0,.5,1].map(f=>{const yy=16+112*f;return '<line x1="44" y1="'+yy+'" x2="304" y2="'+yy+'" stroke="#b8ccc2" stroke-dasharray="3 3"/><text x="39" y="'+(yy+3)+'" text-anchor="end" fill="#536b60" font-size="10">'+fmtAxis(high-f*(high-low))+'</text>'}).join('');
+ const time=t=>new Date(t).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+ return '<div class="trend-current"><span>'+option.label+'</span><strong>'+fmtAxis(last.value)+' <small>'+option.unit+'</small></strong></div><svg class="trend-chart" viewBox="0 0 320 155" role="img" aria-label="Fictional '+option.label+' trend in '+option.unit+' across '+points.length+' samples">'+grid+(points.length>1?'<polyline class="trend-line" points="'+line+'" fill="none" stroke="#147b55" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>':'')+points.map((p,i)=>'<circle cx="'+x(i)+'" cy="'+y(p.value)+'" r="'+(i===points.length-1?3.5:1.7)+'" fill="#147b55"><title>Sample '+p.cycle+': '+p.value+' '+option.unit+'</title></circle>').join('')+'<text x="44" y="146" font-size="10" fill="#536b60">#'+points[0].cycle+'</text>'+(points.length>1?'<text x="304" y="146" text-anchor="end" font-size="10" fill="#536b60">#'+last.cycle+'</text>':'')+'</svg><p class="muted trend-caption">'+points.length+' / '+MAX_TREND+' samples · '+time(points[0].time)+(points.length>1?' – '+time(last.time):'')+' · plotted in sample order</p><p class="muted trend-caption">Chart scale fits these fictional sample values, not a clinical reference range.</p><details class="trend-data"><summary>Sample values</summary><table><thead><tr><th>Sample</th><th>Time</th><th>Value</th></tr></thead><tbody>'+points.slice().reverse().map(p=>'<tr><td>#'+p.cycle+'</td><td>'+time(p.time)+'</td><td>'+fmtAxis(p.value)+' '+option.unit+'</td></tr>').join('')+'</tbody></table></details>';
+}
+function renderTrend(report=false){
+ const prefix=report?'report':'live',target=$(prefix+'TrendChart'),data=report?(activeReport?.trend||[]):trends;
+ if(!target)return;
+ const expanded=target.querySelector?.('details[open]')!=null;
+ target.innerHTML=trendGraph(data,report?trendReportModule:trendModule,report?trendReportSignal:trendSignal);
+ if(expanded)target.querySelector?.('details')?.setAttribute('open','');
+}
+function changeTrendModule(report=false){
+ const prefix=report?'report':'live',m=Number($(prefix+'TrendModule').value);
+ if(!Number.isInteger(m)||m<0||m>=modules.length)return;
+ if(report){trendReportModule=m;trendReportSignal='module:0'}else{trendModule=m;trendSignal='module:0'}
+ $(prefix+'TrendSignal').innerHTML=trendChoices(m).map(v=>'<option value="'+v.key+'">'+v.label+'</option>').join('');
+ renderTrend(report);
+}
+function changeTrendSignal(report=false){
+ const prefix=report?'report':'live',key=$(prefix+'TrendSignal').value,m=report?trendReportModule:trendModule;
+ if(!trendChoices(m).some(o=>o.key===key))return;
+ if(report)trendReportSignal=key;else trendSignal=key;renderTrend(report);
+}
+function setMonitorRate(){
+ const rate=Number($('monitorRate').value);if(![1000,5000,10000,30000].includes(rate))return;
+ monitorRate=rate;clearInterval(dashTimer);dashTimer=setInterval(()=>tick(),monitorRate);
+}
+function trendSection(report=false){
+ const prefix=report?'report':'live',data=report?(activeReport?.trend||[]):trends,m=report?trendReportModule:trendModule,key=report?trendReportSignal:trendSignal;
+ return '<div class="monitor-card"><h2>'+(report?'Saved trend snapshot':'Live signal monitor')+'</h2>'+trendControls(report)+(report?'':'<label>Refresh interval<select id="monitorRate" onchange="setMonitorRate()">'+[1000,5000,10000,30000].map(ms=>'<option value="'+ms+'" '+(monitorRate===ms?'selected':'')+'>'+ms/1000+' seconds</option>').join('')+'</select></label>')+'<div id="'+prefix+'TrendChart">'+trendGraph(data,m,key)+'</div></div>';
+}
 function band(b){return b<18.5?0:b<25?1:b<30?2:b<35?3:b<40?4:5}
 function measurement(feet,inches,weight,units){
  const m=units==='us'?(feet*12+inches)*.0254:feet/100;
@@ -169,7 +235,7 @@ function show(p){
  case 'History':body=historyPage();break;
  }
  main.innerHTML='<section><h1>'+p+'</h1>'+body+'</section>';
- if(p==='Live Dashboard'){tick(false);dashTimer=setInterval(()=>tick(),5000)}
+ if(p==='Live Dashboard'){tick(false);dashTimer=setInterval(()=>tick(),monitorRate)}
 }
 function bodyVisual(progress=null){
  const pts=[[100,135],[160,22],[126,74],[194,74],[111,113],[209,113],[160,139],[143,204],[177,204],[140,251],[180,251]];
@@ -178,8 +244,8 @@ function bodyVisual(progress=null){
 function calibration(){
  return notice+'<p id="sensorCount" aria-live="polite">'+checked.size+' / '+names.length+' virtual sensors connected</p><progress id="calProgress" class="calibration-progress" max="'+names.length+'" value="'+checked.size+'"></progress>'+bodyVisual()+names.map((n,i)=>'<label class="sensor"><span class="sensor-status"><span class="dot '+(checked.has(i)?'on':'')+'"></span>'+n+'</span><input aria-label="'+n+'" type="checkbox" '+(checked.has(i)?'checked':'')+' onchange="toggle('+i+',this.checked)" '+(calTimer?'disabled':'')+'></label>').join('')+'<div class="actions"><button onclick="connectAll()" '+(calTimer?'disabled':'')+'>'+(calTimer?'Connecting…':'Simulate all connections')+'</button><button class="secondary" onclick="resetSensors()">Reset</button></div><button class="wide" '+(checked.size!==names.length?'disabled':'')+' onclick="show(\'Body Profile\')">Next: Body Profile</button>';
 }
-function toggle(i,v){v?checked.add(i):checked.delete(i);show('Calibration')}
-function resetSensors(){clearInterval(calTimer);calTimer=null;checked.clear();lastEvents=null;show('Calibration')}
+function toggle(i,v){if(checked.has(i)!==v)resetTrends();v?checked.add(i):checked.delete(i);show('Calibration')}
+function resetSensors(){clearInterval(calTimer);calTimer=null;checked.clear();resetTrends();show('Calibration')}
 function connectAll(){
  if(calTimer)return;
  const pending=names.map((_,i)=>i).filter(i=>!checked.has(i));
@@ -193,15 +259,15 @@ function profilePage(){
 }
 function captureDraft(){
  draft={units:$('units').value,h:$('h').value,hin:$('hin').value,w:$('w').value};
- profile=null;lastEvents=null;$('result').textContent='Calculate BMI to apply these measurements.';$('nextProfile').disabled=true;
+ profile=null;resetTrends();$('result').textContent='Calculate BMI to apply these measurements.';$('nextProfile').disabled=true;
 }
-function unitLabels(){draft={units:$('units').value,h:'',hin:'',w:''};profile=null;lastEvents=null;show('Body Profile')}
+function unitLabels(){draft={units:$('units').value,h:'',hin:'',w:''};profile=null;resetTrends();show('Body Profile')}
 function useExample(){draft=draft.units==='us'?{units:'us',h:'5',hin:'0',w:'140'}:{units:'metric',h:'152.4',hin:'',w:'63.5029318'};show('Body Profile');calculate()}
 function calculate(){
  const u=$('units').value,h=$('h').value,w=$('w').value,inch=$('hin').value;
  if(!h||!w){$('result').textContent='Enter height and weight or select a fictional example.';return}
  if(u==='us'&&(!Number.isInteger(+h)||+h<0||+inch<0||+inch>=12)){$('result').textContent='Enter whole feet and inches from 0 to less than 12.';return}
- try{profile=measurement(+h,+inch,+w,u);lastEvents=null;draft={units:u,h,hin:inch,w};$('result').innerHTML='<p class="reading">BMI '+fmt(profile.bmi)+'</p><p>Adult BMI category: '+categories[band(profile.bmi)]+'</p><p class="muted">BMI alone cannot determine organ health.</p>';$('nextProfile').disabled=false}catch(e){$('result').textContent=e.message}
+ try{profile=measurement(+h,+inch,+w,u);resetTrends();draft={units:u,h,hin:inch,w};$('result').innerHTML='<p class="reading">BMI '+fmt(profile.bmi)+'</p><p>Adult BMI category: '+categories[band(profile.bmi)]+'</p><p class="muted">BMI alone cannot determine organ health.</p>';$('nextProfile').disabled=false}catch(e){$('result').textContent=e.message}
 }
 function ready(){return checked.size===names.length&&profile!==null}
 function prerequisites(){return (checked.size!==names.length?'<button class="wide secondary" onclick="show(\'Calibration\')">Complete calibration ('+checked.size+'/11)</button>':'')+(!profile?'<button class="wide secondary" onclick="show(\'Body Profile\')">Enter an example body profile</button>':'')}
@@ -231,23 +297,25 @@ function startScan(){
  },200);
 }
 function cancelScan(){clearInterval(scanTimer);scanTimer=null;scanProgress=0;show(currentPage);$('scanStatus').textContent='Scan cancelled. No report was created.'}
-function saveReport(e,kind,panels=samplePanels()){activeReport={id:reports.length+1,date:new Date().toLocaleString(),kind,profile:{...profile},events:e,panels:JSON.parse(JSON.stringify(panels))};reports.unshift(activeReport);return activeReport}
+function saveReport(e,kind,panels=samplePanels(),trend=[]){activeReport={id:reports.length+1,date:new Date().toLocaleString(),kind,profile:{...profile},events:e,panels:JSON.parse(JSON.stringify(panels)),trend:JSON.parse(JSON.stringify(trend))};reports.unshift(activeReport);return activeReport}
 function reportPage(r){
  if(!r)return notice+'<p>No fictional report yet.</p><button class="wide" onclick="scanSelection=null;show(\'Full Body Scan\')">Run full body scan</button>';
- return notice+'<div class="report-head"><strong>'+r.kind+' #'+r.id+'</strong><span class="pill">Fictional</span></div><p class="coverage">'+r.panels.length+' / '+modules.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' module readings · '+r.panels.reduce((total,panel)=>total+panel.organs.reduce((n,o)=>n+o.signals.length,0),0)+' organ demo signals</p><p class="muted">'+escapeHtml(r.date)+'</p><p>Example BMI: <strong>'+fmt(r.profile.bmi)+'</strong> · '+categories[band(r.profile.bmi)]+'</p><p>Sample readings are fictional. Only the original spreadsheet scenarios have arbitrary game weights. A non-triggered event is not evidence of health.</p>'+r.panels.map(panel=>'<div class="scan-result"><h3>'+modules[panel.module]+'</h3>'+panelMarkup(panel)+'<h4>Organs and structures</h4>'+organLinks(panel.module,r.id)+'<h4>Fictional events</h4>'+scenarioMarkup(r.events.filter(e=>e.module===panel.module))+'</div>').join('')+'<p class="muted">Report history is stored only in this open session and is cleared when you reload.</p><div class="actions"><button onclick="show(\'History\')">Report history</button><button class="secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">New scan</button></div>';
+ return notice+'<div class="report-head"><strong>'+r.kind+' #'+r.id+'</strong><span class="pill">Fictional</span></div><p class="coverage">'+r.panels.length+' / '+modules.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' module readings · '+r.panels.reduce((total,panel)=>total+panel.organs.reduce((n,o)=>n+o.signals.length,0),0)+' organ demo signals</p><p class="muted">'+escapeHtml(r.date)+'</p><p>Example BMI: <strong>'+fmt(r.profile.bmi)+'</strong> · '+categories[band(r.profile.bmi)]+'</p><p>Sample readings are fictional. Only the original spreadsheet scenarios have arbitrary game weights. A non-triggered event is not evidence of health.</p>'+(r.trend?.length?trendSection(true):'')+r.panels.map(panel=>'<div class="scan-result"><h3>'+modules[panel.module]+'</h3>'+panelMarkup(panel)+'<h4>Organs and structures</h4>'+organLinks(panel.module,r.id)+'<h4>Fictional events</h4>'+scenarioMarkup(r.events.filter(e=>e.module===panel.module))+'</div>').join('')+'<p class="muted">Report history is stored only in this open session and is cleared when you reload.</p><div class="actions"><button onclick="show(\'History\')">Report history</button><button class="secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">New scan</button></div>';
 }
 function historyPage(){return notice+(reports.length?reports.map(r=>'<div class="scan-result"><strong>'+r.kind+' #'+r.id+'</strong><p>'+escapeHtml(r.date)+'</p><p class="muted">'+r.panels.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' module readings · '+r.panels.reduce((total,panel)=>total+panel.organs.reduce((n,o)=>n+o.signals.length,0),0)+' organ demo signals</p><button class="wide secondary" onclick="openReport('+r.id+')">View fictional report</button></div>').join('')+'<button class="wide secondary" onclick="clearReports()">Clear session history</button>':'<p>No fictional reports in this session.</p>')}
 function clearReports(){if(confirm('Clear all fictional reports in this session?')){reports=[];activeReport=null;show('History')}}
 function openReport(id){activeReport=reports.find(r=>r.id===id);show('Reports')}
 function dashboard(){
- return notice+bodyVisual()+'<p>Virtual sensors: '+checked.size+'/11</p>'+(profile?'<p>Example BMI: <strong>'+fmt(profile.bmi)+'</strong></p>':'<p>No example profile entered.</p>')+prerequisites()+'<h2>Virtual monitoring</h2><p id="dashlog" aria-live="polite" style="white-space:pre-line">Waiting for virtual monitoring.</p><div id="dashEvents"></div><div class="actions"><button onclick="paused=!paused;this.textContent=paused?\'▶ Resume\':\'Ⅱ Pause\';if(!paused)tick(true)">'+(paused?'▶ Resume':'Ⅱ Pause')+'</button><button class="secondary" onclick="tick(true)" '+(!ready()?'disabled':'')+'>Refresh scan</button></div><button class="wide" onclick="saveDash()" '+(!ready()?'disabled':'')+'>Save fictional report</button><button class="wide secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">Full Body Scan</button>';
+ return notice+bodyVisual()+'<p>Virtual sensors: '+checked.size+'/11</p>'+(profile?'<p>Example BMI: <strong>'+fmt(profile.bmi)+'</strong></p>':'<p>No example profile entered.</p>')+prerequisites()+'<h2>Virtual monitoring</h2><p id="dashlog" aria-live="polite" style="white-space:pre-line">Waiting for virtual monitoring.</p><div class="actions"><button onclick="paused=!paused;this.textContent=paused?\'▶ Resume\':\'Ⅱ Pause\';tick(!paused)">'+(paused?'▶ Resume':'Ⅱ Pause')+'</button><button class="secondary" onclick="tick(true)" '+(!ready()?'disabled':'')+'>Refresh scan</button></div><button class="wide" onclick="saveDash()" '+(!ready()?'disabled':'')+'>Save fictional report</button>'+trendSection()+'<div id="dashEvents"></div><button class="wide secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">Full Body Scan</button>';
 }
-function tick(force=false){if(!ready()){$('dashlog').textContent='Waiting for calibration and example profile.';return}if(!paused||force||!lastEvents||!lastPanels){lastEvents=events();lastPanels=samplePanels();cycle++}
+function tick(force=false){if(!ready()){$('dashlog').textContent='Waiting for calibration and example profile.';return}const changed=!paused||force||!lastEvents||!lastPanels;if(changed){lastEvents=events();lastPanels=driftPanel(samplePanels(),lastPanels);cycle++;recordTrend()}
  $('dashlog').textContent='Virtual cycle '+cycle+' · '+(paused?'Paused':'Simulated');
  const container=$('dashEvents');
+ if(!changed&&container.innerHTML)return;
+ renderTrend();
  const open=container.querySelectorAll?Array.from(container.querySelectorAll('details[open]')).map(el=>el.dataset.module):[];
  container.innerHTML=lastPanels.map(panel=>'<details class="scan-result" data-module="'+panel.module+'" '+(open.includes(String(panel.module))?'open':'')+'><summary>'+modules[panel.module]+' · '+panel.readings.length+' sample readings</summary>'+panelMarkup(panel)+'<h4>Fictional events</h4>'+scenarioMarkup(lastEvents.filter(e=>e.module===panel.module))+'</details>').join('');
 }
-function saveDash(){if(!ready())return;if(!lastEvents)tick(true);saveReport(lastEvents.map(e=>({...e})),'Dashboard snapshot',lastPanels);show('Reports')}
+function saveDash(){if(!ready())return;if(!lastEvents)tick(true);saveReport(lastEvents.map(e=>({...e})),'Dashboard snapshot',lastPanels,trends);show('Reports')}
 show('Welcome');
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(e=>console.warn('Offline setup unavailable',e));
