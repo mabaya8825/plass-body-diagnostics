@@ -67,10 +67,26 @@ function createDiagnosticPDF(report,selectedModule=0,selectedSignal='module:0'){
  paragraph('Colors show reference categories, not medical urgency or personal health. The colored bar counts only fictional readings with reference comparisons. Blood pressure components are counted separately; glucose assumes a fasting example.',10,muted,80);
  paragraph('Adult BMI reference (age 20+): 18.5 to less than 25 kg/m2. BMI compares weight to height and does not measure organ health or body composition.',10,muted,80);
  ensure(70);gaugePDF('BMI',report.profile.bmi);y-=12;
+ const findings=reportHighlights(report),comparable=stats.within+stats.outside;
+ ensure(105);section('Key findings in this example');
+ paragraph(report.panels.length+' of '+modules.length+' body systems simulated; '+comparable+' generated module readings have a stated comparison reference. The findings are grouped by body system, not medical urgency.',10,muted,80);
+ if(!findings.length){ensure(55);paragraph(comparable?'All comparable fictional numbers fit the stated references. This is not evidence that a person or any organ is healthy.':'This scan has no readings with applicable clinical comparisons.',10,ink,80);}
+ for(const f of findings){
+  const lines=[modules[f.module]+' | '+f.label+': '+f.value+' - '+f.status,f.analysis];
+  ensure(lines.reduce((sum,t)=>sum+wrap(t,80).length*14,0)+10);
+  paragraph(lines[0],10,ink,80);paragraph(lines[1],9,muted,80);y-=5;
+ }
+ y-=10;
  for(const panel of report.panels){
   const modEvents=report.events.filter(e=>e.module===panel.module),organRows=panel.organs||[];
   ensure(170);
   section(modules[panel.module]);
+  const interpretation=moduleAnalysis(panel);
+  const overview=['System interpretation: '+(interpretation.comparable?interpretation.outside+' outside reference; '+(interpretation.comparable-interpretation.outside)+' within reference; '+(panel.readings.length-interpretation.comparable)+' not comparable.':'No clinically comparable sample readings.')];
+  if(interpretation.extra){overview.push(interpretation.extra.title+' | '+interpretation.extra.status+'. '+interpretation.extra.detail);}
+  overview.push('What the sample shows: '+interpretation.observation,'What it cannot tell us: '+interpretation.limit,'Real-world assessment examples: '+interpretation.test);
+  for(const field of overview){ensure(wrap(field,80).length*13+10);paragraph(field,9,ink,80);y-=4;}
+  y-=5;
   for(let i=0;i<panel.readings.length;i++){
    const reading=panel.readings[i],a=readingAnalysis(panel,reading,i);
    const fields=['Reference: '+a.range,'What it means: '+a.meaning,'Analysis: '+a.analysis+(a.note?' '+a.note:'')];
