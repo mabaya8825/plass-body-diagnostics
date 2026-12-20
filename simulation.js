@@ -3,6 +3,25 @@
 // No personal measurements are sent to the spreadsheet or any remote service.
 const names=['Master smartwatch','Headband','Left shoulder','Right shoulder','Left arm','Right arm','Waist strap','Left knee','Right knee','Left ankle','Right ankle'];
 const modules=['Cardiovascular','Metabolic','Musculoskeletal','Respiratory','Neurological','Digestive'];
+// Synthetic sample panels are independent of BMI and never represent the user.
+// Ranges below are simulation generator settings, not clinical reference intervals.
+const modulePanels=[
+ {focus:'Heart and circulation',readings:[['Heart rate','bpm',64,96,0],['Systolic blood pressure','mmHg',105,135,0],['Diastolic blood pressure','mmHg',62,85,0],['Pulse waveform amplitude','demo units',40,85,0]]},
+ {focus:'Energy and metabolism',readings:[['Sample glucose','mg/dL',82,130,0],['Sample total cholesterol','mg/dL',150,220,0],['Sample triglycerides','mg/dL',70,160,0],['Energy signal','demo units',40,90,0]]},
+ {focus:'Muscles, joints and movement',readings:[['Left knee flexion','°',100,135,0],['Right knee flexion','°',100,135,0],['Grip force','kgf',18,36,1],['Balance signal','demo units',45,90,0]]},
+ {focus:'Lungs and breathing',readings:[['Breathing rate','breaths/min',12,22,0],['Oxygen saturation sample','%',95,100,0],['Breath volume sample','mL',350,650,0],['Breathing rhythm','demo units',40,90,0]]},
+ {focus:'Brain and nerve signals',readings:[['Reaction time','ms',220,380,0],['Signal amplitude','demo units',30,80,0],['Coordination signal','demo units',45,90,0],['Left/right response difference','ms',5,45,0]]},
+ {focus:'Stomach and intestines',readings:[['Bowel sound events','events/min',3,18,0],['Motility signal','demo units',30,90,0],['Gastric rhythm','demo units',40,95,0],['Hydration signal','demo units',35,85,0]]}
+];
+function samplePanels(indices=modules.map((_,i)=>i)){
+ return indices.map(i=>({module:i,readings:modulePanels[i].readings.map(([label,unit,min,max,dp])=>({label,unit,value:(min+Math.random()*(max-min)).toFixed(dp)}))}));
+}
+function panelMarkup(panel){
+ return '<p class="muted">'+modulePanels[panel.module].focus+'</p><p class="sample-label">Generated example readings — not your readings</p><dl class="reading-grid">'+panel.readings.map(row=>'<div><dt>'+row.label+'</dt><dd>'+row.value+' <small>'+row.unit+'</small></dd></div>').join('')+'</dl>';
+}
+function scenarioMarkup(list){
+ return list.length?list.map(e=>'<div class="event-row"><strong>'+e.name+'</strong><p class="'+(e.triggered?'warning':'muted')+'">'+(e.triggered?'Fictional event triggered':'Fictional event not triggered')+'</p><small>Game weight: '+e.weight+'% · not a clinical probability</small><p class="muted">'+scenarioLimits[e.name]+'</p></div>').join(''):'<p class="muted">No weighted event is defined for this module. Not tested — no biological measurement collected.</p>';
+}
 const matrix=[
  ['Blood pressure scenario',[10,10,20,35,45,60],0],
  ['Glucose scenario',[5,5,15,25,35,45],1],
@@ -21,7 +40,7 @@ const scenarioLimits={
 };
 const categories=['Underweight','Healthy weight range','Overweight','Obesity class I','Obesity class II','Obesity class III'];
 const notice='<p class="notice"><strong>Simulation only.</strong> No real sensors or biological readings are collected. Fictional events are game outcomes, not medical findings or personal risk estimates.</p>';
-let checked=new Set(),profile=null,draft={units:'us',h:'',hin:'',w:''},reports=[],activeReport=null,calTimer=null,scanTimer=null,dashTimer=null,paused=false,lastEvents=null,cycle=0,scanProgress=0;
+let checked=new Set(),profile=null,draft={units:'us',h:'',hin:'',w:''},reports=[],activeReport=null,calTimer=null,scanTimer=null,dashTimer=null,paused=false,lastEvents=null,cycle=0,scanProgress=0,lastPanels=null,scanSelection=null;
 const $=id=>document.getElementById(id);
 const fmt=n=>Number(n).toFixed(1);
 const escapeHtml=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -37,6 +56,7 @@ function show(p){
  // Leaving a running calibration/scan cancels it; completed reports remain available.
  if(currentPage==='Calibration'&&p!=='Calibration'&&calTimer){clearInterval(calTimer);calTimer=null}
  if(['Full Body Scan','Diagnostics'].includes(currentPage)&&p!==currentPage&&scanTimer){clearInterval(scanTimer);scanTimer=null;scanProgress=0}
+ if(p!=='Full Body Scan')scanSelection=null;
  currentPage=p;renderMenu();
  if(standardPages[p]){main.innerHTML=standardPages[p];return}
  let body='';
@@ -44,8 +64,9 @@ function show(p){
  case 'Welcome': body='<h2>Explore a future wearable diagnostic system</h2>'+notice+'<p>Connect eleven virtual sensors, enter an adult example profile, then watch a full-body scan and explore fictional results.</p><div class="actions"><button onclick="show(\'Calibration\')">Begin calibration</button><button class="secondary" onclick="show(\'Live Dashboard\')">Live Dashboard</button></div><button class="wide secondary" onclick="installStandard()">Install App</button><p data-install-note class="muted">Use your browser menu if installation is not offered.</p>';break;
  case 'Calibration':body=calibration();break;
  case 'Body Profile':body=profilePage();break;
- case 'Body Mapping':body=notice+bodyVisual()+ '<p>Green markers represent connected virtual sensors. Gray markers are offline.</p>'+names.map((n,i)=>'<div class="sensor-status"><span class="dot '+(checked.has(i)?'on':'')+'"></span>'+n+'</div>').join('')+'<button class="wide" onclick="show(\'Full Body Scan\')">Continue to Full Body Scan</button>';break;
- case 'Full Body Scan':case 'Diagnostics':body=scanPage();break;
+ case 'Body Mapping':body=notice+bodyVisual()+ '<p>Green markers represent connected virtual sensors. Gray markers are offline.</p>'+names.map((n,i)=>'<div class="sensor-status"><span class="dot '+(checked.has(i)?'on':'')+'"></span>'+n+'</div>').join('')+'<button class="wide" onclick="scanSelection=null;show(\'Full Body Scan\')">Continue to Full Body Scan</button>';break;
+ case 'Full Body Scan':body=scanPage();break;
+ case 'Diagnostics':body=diagnosticsPage();break;
  case 'Live Dashboard':body=dashboard();break;
  case 'Reports':body=reportPage(activeReport);break;
  case 'History':body=historyPage();break;
@@ -91,35 +112,42 @@ function events(){
  const i=band(profile.bmi);
  return matrix.map(([name,weights,module])=>({name,module,weight:weights[i],triggered:Math.random()*100<weights[i]}))
 }
+function diagnosticsPage(){
+ return notice+'<p>Select one of six modules to generate a standalone fictional readings report, or scan all six at once.</p>'+prerequisites()+modules.map((m,i)=>'<div class="scan-result"><h3>'+m+'</h3><p class="muted">'+modulePanels[i].focus+'</p><p>'+modulePanels[i].readings.length+' example readings</p><button class="wide secondary" onclick="selectModule('+i+')" '+(!ready()?'disabled':'')+'>Simulate '+m+'</button></div>').join('')+'<button class="wide" onclick="scanSelection=null;show(\'Full Body Scan\')">Scan all six modules</button>';
+}
+function selectModule(i){if(!ready()||!Number.isInteger(i)||i<0||i>=modules.length)return;scanSelection=i;show('Full Body Scan')}
 function scanPage(){
- return notice+bodyVisual(scanProgress)+'<p id="scanStatus" aria-live="polite">'+(ready()?'Ready for fictional scan.':'Complete calibration and example body profile to begin.')+'</p><progress id="scanProgress" max="100" value="'+scanProgress+'"></progress><div class="actions"><button id="startScan" onclick="startScan()" '+(!ready()||scanTimer?'disabled':'')+'>Start simulated scan</button><button id="cancelScan" class="secondary" onclick="cancelScan()" '+(!scanTimer?'disabled':'')+'>Cancel</button></div>'+prerequisites()+'<p class="muted">The animation visits six diagnostic modules. It does not detect disease.</p>'+(activeReport?'<button class="wide secondary" onclick="show(\'Reports\')">View latest fictional report</button>':'');
+ return notice+'<p><strong>'+(scanSelection===null?'All six modules':modules[scanSelection]+' module')+'</strong></p>'+bodyVisual(scanProgress)+'<p id="scanStatus" aria-live="polite">'+(ready()?'Ready for fictional scan.':'Complete calibration and example body profile to begin.')+'</p><progress id="scanProgress" max="100" value="'+scanProgress+'"></progress><div class="actions"><button id="startScan" onclick="startScan()" '+(!ready()||scanTimer?'disabled':'')+'>Start simulated scan</button><button id="cancelScan" class="secondary" onclick="cancelScan()" '+(!scanTimer?'disabled':'')+'>Cancel</button></div>'+prerequisites()+'<p class="muted">Example readings are generated independently from your body profile. No disease is detected.</p>'+(activeReport?'<button class="wide secondary" onclick="show(\'Reports\')">View latest fictional report</button>':'');
 }
 function startScan(){
  if(!ready()||scanTimer)return;
+ const indices=scanSelection===null?modules.map((_,i)=>i):[scanSelection];
  scanProgress=0;$('scanProgress').value=0;$('beam').style.top='0%';$('startScan').disabled=true;$('cancelScan').disabled=false;
- $('scanStatus').textContent='Simulating '+modules[0]+'…';
+ $('scanStatus').textContent='Simulating '+modules[indices[0]]+'…';
  scanTimer=setInterval(()=>{
   scanProgress=Math.min(100,scanProgress+2);$('scanProgress').value=scanProgress;$('beam').style.top=scanProgress+'%';
-  if(scanProgress%16===0)$('scanStatus').textContent='Simulating '+modules[Math.min(5,Math.floor(scanProgress/17))]+'…';
-  if(scanProgress===100){clearInterval(scanTimer);scanTimer=null;scanProgress=0;saveReport(events(),'Full body scan');show('Reports');window.scrollTo(0,0)}
+  $('scanStatus').textContent='Simulating '+modules[indices[Math.min(indices.length-1,Math.floor(scanProgress*indices.length/100))]]+'…';
+  if(scanProgress===100){clearInterval(scanTimer);scanTimer=null;scanProgress=0;saveReport(events().filter(e=>indices.includes(e.module)),indices.length===6?'Full body scan':modules[indices[0]]+' scan',samplePanels(indices));scanSelection=null;show('Reports');window.scrollTo(0,0)}
  },140);
 }
 function cancelScan(){clearInterval(scanTimer);scanTimer=null;scanProgress=0;show(currentPage);$('scanStatus').textContent='Scan cancelled. No report was created.'}
-function saveReport(e,kind){activeReport={id:reports.length+1,date:new Date().toLocaleString(),kind,profile:{...profile},events:e};reports.unshift(activeReport);return activeReport}
+function saveReport(e,kind,panels=samplePanels()){activeReport={id:reports.length+1,date:new Date().toLocaleString(),kind,profile:{...profile},events:e,panels:JSON.parse(JSON.stringify(panels))};reports.unshift(activeReport);return activeReport}
 function reportPage(r){
- if(!r)return notice+'<p>No fictional report yet.</p><button class="wide" onclick="show(\'Full Body Scan\')">Run full body scan</button>';
- return notice+'<div class="report-head"><strong>'+r.kind+' #'+r.id+'</strong><span class="pill">Fictional</span></div><p class="muted">'+escapeHtml(r.date)+'</p><p>Example BMI: <strong>'+fmt(r.profile.bmi)+'</strong> · '+categories[band(r.profile.bmi)]+'</p><p>These outcomes follow arbitrary game weights from the project spreadsheet. A non-triggered event is not evidence of health.</p>'+modules.map((m,i)=>'<div class="scan-result"><h3>'+m+'</h3>'+(r.events.some(e=>e.module===i)?r.events.filter(e=>e.module===i).map(e=>'<p><strong>'+e.name+'</strong></p><p class="'+(e.triggered?'warning':'muted')+'">'+(e.triggered?'Fictional event triggered':'Fictional event not triggered')+'</p><small>Game weight: '+e.weight+'% · not a clinical probability</small>').join('<hr>'):'<p>Not tested — no biological measurement collected.</p>')+'</div>').join('')+'<p class="muted">Report history is stored only in this open session and is cleared when you reload.</p><div class="actions"><button onclick="show(\'History\')">Report history</button><button class="secondary" onclick="show(\'Full Body Scan\')">New scan</button></div>';
+ if(!r)return notice+'<p>No fictional report yet.</p><button class="wide" onclick="scanSelection=null;show(\'Full Body Scan\')">Run full body scan</button>';
+ return notice+'<div class="report-head"><strong>'+r.kind+' #'+r.id+'</strong><span class="pill">Fictional</span></div><p class="muted">'+escapeHtml(r.date)+'</p><p>Example BMI: <strong>'+fmt(r.profile.bmi)+'</strong> · '+categories[band(r.profile.bmi)]+'</p><p>These outcomes follow arbitrary game weights from the project spreadsheet. A non-triggered event is not evidence of health.</p>'+r.panels.map(panel=>'<div class="scan-result"><h3>'+modules[panel.module]+'</h3>'+panelMarkup(panel)+'<h4>Fictional events</h4>'+scenarioMarkup(r.events.filter(e=>e.module===panel.module))+'</div>').join('')+'<p class="muted">Report history is stored only in this open session and is cleared when you reload.</p><div class="actions"><button onclick="show(\'History\')">Report history</button><button class="secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">New scan</button></div>';
 }
 function historyPage(){return notice+(reports.length?reports.map(r=>'<div class="scan-result"><strong>'+r.kind+' #'+r.id+'</strong><p>'+escapeHtml(r.date)+'</p><button class="wide secondary" onclick="openReport('+r.id+')">View fictional report</button></div>').join('')+'<button class="wide secondary" onclick="clearReports()">Clear session history</button>':'<p>No fictional reports in this session.</p>')}
 function clearReports(){if(confirm('Clear all fictional reports in this session?')){reports=[];activeReport=null;show('History')}}
 function openReport(id){activeReport=reports.find(r=>r.id===id);show('Reports')}
 function dashboard(){
- return notice+bodyVisual()+'<p>Virtual sensors: '+checked.size+'/11</p>'+(profile?'<p>Example BMI: <strong>'+fmt(profile.bmi)+'</strong></p>':'<p>No example profile entered.</p>')+prerequisites()+'<h2>Virtual monitoring</h2><p id="dashlog" aria-live="polite" style="white-space:pre-line">Waiting for virtual monitoring.</p><div id="dashEvents"></div><div class="actions"><button onclick="paused=!paused;this.textContent=paused?\'▶ Resume\':\'Ⅱ Pause\';if(!paused)tick(true)">'+(paused?'▶ Resume':'Ⅱ Pause')+'</button><button class="secondary" onclick="tick(true)" '+(!ready()?'disabled':'')+'>Refresh scan</button></div><button class="wide" onclick="saveDash()" '+(!ready()?'disabled':'')+'>Save fictional report</button><button class="wide secondary" onclick="show(\'Full Body Scan\')">Full Body Scan</button>';
+ return notice+bodyVisual()+'<p>Virtual sensors: '+checked.size+'/11</p>'+(profile?'<p>Example BMI: <strong>'+fmt(profile.bmi)+'</strong></p>':'<p>No example profile entered.</p>')+prerequisites()+'<h2>Virtual monitoring</h2><p id="dashlog" aria-live="polite" style="white-space:pre-line">Waiting for virtual monitoring.</p><div id="dashEvents"></div><div class="actions"><button onclick="paused=!paused;this.textContent=paused?\'▶ Resume\':\'Ⅱ Pause\';if(!paused)tick(true)">'+(paused?'▶ Resume':'Ⅱ Pause')+'</button><button class="secondary" onclick="tick(true)" '+(!ready()?'disabled':'')+'>Refresh scan</button></div><button class="wide" onclick="saveDash()" '+(!ready()?'disabled':'')+'>Save fictional report</button><button class="wide secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">Full Body Scan</button>';
 }
-function tick(force=false){if(!ready()){$('dashlog').textContent='Waiting for calibration and example profile.';return}if(!paused||force||!lastEvents){lastEvents=events();cycle++}
+function tick(force=false){if(!ready()){$('dashlog').textContent='Waiting for calibration and example profile.';return}if(!paused||force||!lastEvents||!lastPanels){lastEvents=events();lastPanels=samplePanels();cycle++}
  $('dashlog').textContent='Virtual cycle '+cycle+' · '+(paused?'Paused':'Simulated');
- $('dashEvents').innerHTML=lastEvents.map(e=>'<details class="scan-result"><summary>'+e.name+'</summary><p>'+ (e.triggered?'Fictional event triggered':'Fictional event not triggered')+'</p><p>Game weight: '+e.weight+'% — not a personal health risk.</p><p>'+scenarioLimits[e.name]+'</p><p>No real biological measurements were collected.</p></details>').join('');
+ const container=$('dashEvents');
+ const open=container.querySelectorAll?Array.from(container.querySelectorAll('details[open]')).map(el=>el.dataset.module):[];
+ container.innerHTML=lastPanels.map(panel=>'<details class="scan-result" data-module="'+panel.module+'" '+(open.includes(String(panel.module))?'open':'')+'><summary>'+modules[panel.module]+' · '+panel.readings.length+' sample readings</summary>'+panelMarkup(panel)+'<h4>Fictional events</h4>'+scenarioMarkup(lastEvents.filter(e=>e.module===panel.module))+'</details>').join('');
 }
-function saveDash(){if(!ready())return;if(!lastEvents)tick(true);saveReport(lastEvents.map(e=>({...e})),'Dashboard snapshot');show('Reports')}
+function saveDash(){if(!ready())return;if(!lastEvents)tick(true);saveReport(lastEvents.map(e=>({...e})),'Dashboard snapshot',lastPanels);show('Reports')}
 show('Welcome');
 if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(e=>console.warn('Offline setup unavailable',e));
