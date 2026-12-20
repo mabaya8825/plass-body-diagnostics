@@ -22,7 +22,7 @@ function createDiagnosticPDF(report,selectedModule=0,selectedSignal='module:0'){
  function section(title){ensure(36);rect(M,y-15,R-M,25,pale);text(title,M+9,y-6,13,true,green);y-=34}
  function row(label,value){text(label,M+5,y,10,false);text(value,365,y,10,true);line(M+5,y-5,R-5,y-5);y-=17}
 
- const gaugeColors={green:[.169,.612,.396],yellow:[.937,.749,.259],red:[.835,.298,.298],neutral:[.651,.702,.667]};
+ const gaugeColors={blue:[.204,.498,.792],green:[.169,.612,.396],yellow:[.937,.749,.259],red:[.835,.298,.298],neutral:[.651,.702,.667]};
  function gaugePDF(label,value){
   const g=referenceGauge(label,value);if(!g)return;
   const width=(R-M)/g.bands.length;
@@ -57,13 +57,14 @@ function createDiagnosticPDF(report,selectedModule=0,selectedSignal='module:0'){
  y-=12;
  section('Educational report analysis');
  const stats=reportAnalysisStats(report);
- row('Within educational reference',String(stats.within));
- row('Outside / borderline (yellow)',String(stats.yellow));
+ row('Below educational reference (blue)',String(stats.blue));
+ row('Within educational reference (green)',String(stats.within));
+ row('Above / borderline (yellow)',String(stats.yellow));
  row('High / lower band (red)',String(stats.red));
  row('No applicable comparison',String(stats.neutral));
- const countBands=[['green',stats.within],['yellow',stats.yellow],['red',stats.red],['neutral',stats.neutral]],total=countBands.reduce((n,v)=>n+v[1],0);let xpos=M;
+ const countBands=[['blue',stats.blue],['green',stats.within],['yellow',stats.yellow],['red',stats.red]],total=countBands.reduce((n,v)=>n+v[1],0);let xpos=M;
  if(total){ensure(22);for(const [key,n] of countBands){const w=(R-M)*n/total;if(w)rect(xpos,y-10,w,10,gaugeColors[key]);xpos+=w;}y-=20;}
- paragraph('Colors show reference categories, not medical urgency or personal health. Counts refer to fictional module readings. Blood pressure components are counted separately; glucose assumes a fasting example.',10,muted,80);
+ paragraph('Colors show reference categories, not medical urgency or personal health. The colored bar counts only fictional readings with reference comparisons. Blood pressure components are counted separately; glucose assumes a fasting example.',10,muted,80);
  paragraph('Adult BMI reference (age 20+): 18.5 to less than 25 kg/m2. BMI compares weight to height and does not measure organ health or body composition.',10,muted,80);
  ensure(70);gaugePDF('BMI',report.profile.bmi);y-=12;
  for(const panel of report.panels){
