@@ -1,0 +1,125 @@
+'use strict';
+// Configuration transcribed from the seven existing project spreadsheet tabs.
+// No personal measurements are sent to the spreadsheet or any remote service.
+const names=['Master smartwatch','Headband','Left shoulder','Right shoulder','Left arm','Right arm','Waist strap','Left knee','Right knee','Left ankle','Right ankle'];
+const modules=['Cardiovascular','Metabolic','Musculoskeletal','Respiratory','Neurological','Digestive'];
+const matrix=[
+ ['Blood pressure scenario',[10,10,20,35,45,60],0],
+ ['Glucose scenario',[5,5,15,25,35,45],1],
+ ['Joint strain scenario',[10,10,20,35,50,65],2],
+ ['Cholesterol scenario',[10,10,20,30,40,50],0],
+ ['Sleep breathing scenario',[5,5,10,20,35,50],3],
+ ['Nutrition concern scenario',[40,10,10,10,10,10],5]
+];
+const scenarioLimits={
+ 'Blood pressure scenario':'A blood pressure measurement is needed to assess actual blood pressure.',
+ 'Glucose scenario':'BMI cannot measure blood glucose.',
+ 'Joint strain scenario':'Joint symptoms and function require actual assessment.',
+ 'Cholesterol scenario':'A lipid blood test is needed to measure cholesterol.',
+ 'Sleep breathing scenario':'Actual sleep breathing requires appropriate assessment or testing.',
+ 'Nutrition concern scenario':'BMI cannot establish nutrient deficiencies.'
+};
+const categories=['Underweight','Healthy weight range','Overweight','Obesity class I','Obesity class II','Obesity class III'];
+const notice='<p class="notice"><strong>Simulation only.</strong> No real sensors or biological readings are collected. Fictional events are game outcomes, not medical findings or personal risk estimates.</p>';
+let checked=new Set(),profile=null,draft={units:'us',h:'',hin:'',w:''},reports=[],activeReport=null,calTimer=null,scanTimer=null,dashTimer=null,paused=false,lastEvents=null,cycle=0,scanProgress=0;
+const $=id=>document.getElementById(id);
+const fmt=n=>Number(n).toFixed(1);
+const escapeHtml=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function band(b){return b<18.5?0:b<25?1:b<30?2:b<35?3:b<40?4:5}
+function measurement(feet,inches,weight,units){
+ const m=units==='us'?(feet*12+inches)*.0254:feet/100;
+ const k=units==='us'?weight*.45359237:weight;
+ if(!Number.isFinite(m)||!Number.isFinite(k)||m<=0||k<=0)throw Error('Enter valid positive height and weight.');
+ return {m,k,bmi:k/(m*m)};
+}
+function show(p){
+ clearInterval(dashTimer);
+ // Leaving a running calibration/scan cancels it; completed reports remain available.
+ if(currentPage==='Calibration'&&p!=='Calibration'&&calTimer){clearInterval(calTimer);calTimer=null}
+ if(['Full Body Scan','Diagnostics'].includes(currentPage)&&p!==currentPage&&scanTimer){clearInterval(scanTimer);scanTimer=null;scanProgress=0}
+ currentPage=p;renderMenu();
+ if(standardPages[p]){main.innerHTML=standardPages[p];return}
+ let body='';
+ switch(p){
+ case 'Welcome': body='<h2>Explore a future wearable diagnostic system</h2>'+notice+'<p>Connect eleven virtual sensors, enter an adult example profile, then watch a full-body scan and explore fictional results.</p><div class="actions"><button onclick="show(\'Calibration\')">Begin calibration</button><button class="secondary" onclick="show(\'Live Dashboard\')">Live Dashboard</button></div><button class="wide secondary" onclick="installStandard()">Install App</button><p data-install-note class="muted">Use your browser menu if installation is not offered.</p>';break;
+ case 'Calibration':body=calibration();break;
+ case 'Body Profile':body=profilePage();break;
+ case 'Body Mapping':body=notice+bodyVisual()+ '<p>Green markers represent connected virtual sensors. Gray markers are offline.</p>'+names.map((n,i)=>'<div class="sensor-status"><span class="dot '+(checked.has(i)?'on':'')+'"></span>'+n+'</div>').join('')+'<button class="wide" onclick="show(\'Full Body Scan\')">Continue to Full Body Scan</button>';break;
+ case 'Full Body Scan':case 'Diagnostics':body=scanPage();break;
+ case 'Live Dashboard':body=dashboard();break;
+ case 'Reports':body=reportPage(activeReport);break;
+ case 'History':body=historyPage();break;
+ }
+ main.innerHTML='<section><h1>'+p+'</h1>'+body+'</section>';
+ if(p==='Live Dashboard'){tick(false);dashTimer=setInterval(()=>tick(),5000)}
+}
+function bodyVisual(progress=null){
+ const pts=[[100,135],[160,22],[126,74],[194,74],[111,113],[209,113],[160,139],[143,204],[177,204],[140,251],[180,251]];
+ return '<div class="body-visual"><svg viewBox="0 0 320 280" role="img" aria-label="Illustration of virtual body sensor locations"><g fill="#a4bdb2" stroke="#477b69"><circle cx="160" cy="32" r="22"/><path d="M151 50 L169 50 L192 64 L185 130 L180 153 L140 153 L135 130 L128 64 Z"/><path d="M128 65 L111 72 L94 135 L106 143 L132 96 Z M192 65 L209 72 L226 135 L214 143 L188 96 Z M140 150 L137 207 L132 260 L149 260 L160 173 L171 260 L188 260 L183 207 L180 150 Z"/></g>'+pts.map((p,i)=>'<circle cx="'+p[0]+'" cy="'+p[1]+'" r="6" fill="'+(checked.has(i)?'#147b55':'#89968e')+'" stroke="white"><title>'+names[i]+'</title></circle>').join('')+'</svg>'+(progress!==null?'<span id="beam" class="scan-beam" style="top:'+progress+'%"></span>':'')+'</div>';
+}
+function calibration(){
+ return notice+'<p id="sensorCount" aria-live="polite">'+checked.size+' / '+names.length+' virtual sensors connected</p><progress id="calProgress" class="calibration-progress" max="'+names.length+'" value="'+checked.size+'"></progress>'+bodyVisual()+names.map((n,i)=>'<label class="sensor"><span class="sensor-status"><span class="dot '+(checked.has(i)?'on':'')+'"></span>'+n+'</span><input aria-label="'+n+'" type="checkbox" '+(checked.has(i)?'checked':'')+' onchange="toggle('+i+',this.checked)" '+(calTimer?'disabled':'')+'></label>').join('')+'<div class="actions"><button onclick="connectAll()" '+(calTimer?'disabled':'')+'>'+(calTimer?'Connecting…':'Simulate all connections')+'</button><button class="secondary" onclick="resetSensors()">Reset</button></div><button class="wide" '+(checked.size!==names.length?'disabled':'')+' onclick="show(\'Body Profile\')">Next: Body Profile</button>';
+}
+function toggle(i,v){v?checked.add(i):checked.delete(i);show('Calibration')}
+function resetSensors(){clearInterval(calTimer);calTimer=null;checked.clear();lastEvents=null;show('Calibration')}
+function connectAll(){
+ if(calTimer)return;
+ const pending=names.map((_,i)=>i).filter(i=>!checked.has(i));
+ if(!pending.length)return;
+ calTimer=setInterval(()=>{checked.add(pending.shift());if(!pending.length){clearInterval(calTimer);calTimer=null}show('Calibration')},240);
+ show('Calibration');
+}
+function profilePage(){
+ const saved=profile?'<p class="reading">BMI '+fmt(profile.bmi)+'</p><p>Adult BMI category: '+categories[band(profile.bmi)]+'</p>':'';
+ return notice+'<p>Enter adult example measurements. You can use fictional values; these stay in this session only. BMI is arithmetic, not a diagnosis.</p><label>Units<select id="units" onchange="unitLabels()"><option value="us" '+(draft.units==='us'?'selected':'')+'>US (ft / in / lb)</option><option value="metric" '+(draft.units==='metric'?'selected':'')+'>Metric (cm / kg)</option></select></label><form id="measureForm" onsubmit="event.preventDefault();calculate()"><div class="measure-grid"><label id="heightLabel">'+(draft.units==='us'?'Height (feet)':'Height (cm)')+'<input id="h" required type="number" min="'+(draft.units==='us'?0:1)+'" step="'+(draft.units==='us'?1:'any')+'" value="'+escapeHtml(draft.h)+'" oninput="captureDraft()"></label><label id="inchwrap" '+(draft.units==='metric'?'hidden':'')+'>Height (inches)<input id="hin" type="number" min="0" max="11.9" step="any" value="'+escapeHtml(draft.hin)+'" oninput="captureDraft()"></label></div><label id="weightLabel">'+(draft.units==='us'?'Weight (lb)':'Weight (kg)')+'<input id="w" required type="number" min="0.01" step="any" value="'+escapeHtml(draft.w)+'" oninput="captureDraft()"></label><div class="actions"><button type="submit">Calculate BMI</button><button type="button" class="secondary" onclick="useExample()">Use fictional example</button></div></form><div id="result" aria-live="polite">'+saved+'</div><button id="nextProfile" class="wide" '+(!profile?'disabled':'')+' onclick="show(\'Body Mapping\')">Next: Body Mapping</button>';
+}
+function captureDraft(){
+ draft={units:$('units').value,h:$('h').value,hin:$('hin').value,w:$('w').value};
+ profile=null;lastEvents=null;$('result').textContent='Calculate BMI to apply these measurements.';$('nextProfile').disabled=true;
+}
+function unitLabels(){draft={units:$('units').value,h:'',hin:'',w:''};profile=null;lastEvents=null;show('Body Profile')}
+function useExample(){draft=draft.units==='us'?{units:'us',h:'5',hin:'0',w:'140'}:{units:'metric',h:'152.4',hin:'',w:'63.5029318'};show('Body Profile');calculate()}
+function calculate(){
+ const u=$('units').value,h=$('h').value,w=$('w').value,inch=$('hin').value;
+ if(!h||!w){$('result').textContent='Enter height and weight or select a fictional example.';return}
+ if(u==='us'&&(!Number.isInteger(+h)||+h<0||+inch<0||+inch>=12)){$('result').textContent='Enter whole feet and inches from 0 to less than 12.';return}
+ try{profile=measurement(+h,+inch,+w,u);lastEvents=null;draft={units:u,h,hin:inch,w};$('result').innerHTML='<p class="reading">BMI '+fmt(profile.bmi)+'</p><p>Adult BMI category: '+categories[band(profile.bmi)]+'</p><p class="muted">BMI alone cannot determine organ health.</p>';$('nextProfile').disabled=false}catch(e){$('result').textContent=e.message}
+}
+function ready(){return checked.size===names.length&&profile!==null}
+function prerequisites(){return (checked.size!==names.length?'<button class="wide secondary" onclick="show(\'Calibration\')">Complete calibration ('+checked.size+'/11)</button>':'')+(!profile?'<button class="wide secondary" onclick="show(\'Body Profile\')">Enter an example body profile</button>':'')}
+function events(){
+ const i=band(profile.bmi);
+ return matrix.map(([name,weights,module])=>({name,module,weight:weights[i],triggered:Math.random()*100<weights[i]}))
+}
+function scanPage(){
+ return notice+bodyVisual(scanProgress)+'<p id="scanStatus" aria-live="polite">'+(ready()?'Ready for fictional scan.':'Complete calibration and example body profile to begin.')+'</p><progress id="scanProgress" max="100" value="'+scanProgress+'"></progress><div class="actions"><button id="startScan" onclick="startScan()" '+(!ready()||scanTimer?'disabled':'')+'>Start simulated scan</button><button id="cancelScan" class="secondary" onclick="cancelScan()" '+(!scanTimer?'disabled':'')+'>Cancel</button></div>'+prerequisites()+'<p class="muted">The animation visits six diagnostic modules. It does not detect disease.</p>'+(activeReport?'<button class="wide secondary" onclick="show(\'Reports\')">View latest fictional report</button>':'');
+}
+function startScan(){
+ if(!ready()||scanTimer)return;
+ scanProgress=0;$('scanProgress').value=0;$('beam').style.top='0%';$('startScan').disabled=true;$('cancelScan').disabled=false;
+ $('scanStatus').textContent='Simulating '+modules[0]+'…';
+ scanTimer=setInterval(()=>{
+  scanProgress=Math.min(100,scanProgress+2);$('scanProgress').value=scanProgress;$('beam').style.top=scanProgress+'%';
+  if(scanProgress%16===0)$('scanStatus').textContent='Simulating '+modules[Math.min(5,Math.floor(scanProgress/17))]+'…';
+  if(scanProgress===100){clearInterval(scanTimer);scanTimer=null;scanProgress=0;saveReport(events(),'Full body scan');show('Reports');window.scrollTo(0,0)}
+ },140);
+}
+function cancelScan(){clearInterval(scanTimer);scanTimer=null;scanProgress=0;show(currentPage);$('scanStatus').textContent='Scan cancelled. No report was created.'}
+function saveReport(e,kind){activeReport={id:reports.length+1,date:new Date().toLocaleString(),kind,profile:{...profile},events:e};reports.unshift(activeReport);return activeReport}
+function reportPage(r){
+ if(!r)return notice+'<p>No fictional report yet.</p><button class="wide" onclick="show(\'Full Body Scan\')">Run full body scan</button>';
+ return notice+'<div class="report-head"><strong>'+r.kind+' #'+r.id+'</strong><span class="pill">Fictional</span></div><p class="muted">'+escapeHtml(r.date)+'</p><p>Example BMI: <strong>'+fmt(r.profile.bmi)+'</strong> · '+categories[band(r.profile.bmi)]+'</p><p>These outcomes follow arbitrary game weights from the project spreadsheet. A non-triggered event is not evidence of health.</p>'+modules.map((m,i)=>'<div class="scan-result"><h3>'+m+'</h3>'+(r.events.some(e=>e.module===i)?r.events.filter(e=>e.module===i).map(e=>'<p><strong>'+e.name+'</strong></p><p class="'+(e.triggered?'warning':'muted')+'">'+(e.triggered?'Fictional event triggered':'Fictional event not triggered')+'</p><small>Game weight: '+e.weight+'% · not a clinical probability</small>').join('<hr>'):'<p>Not tested — no biological measurement collected.</p>')+'</div>').join('')+'<p class="muted">Report history is stored only in this open session and is cleared when you reload.</p><div class="actions"><button onclick="show(\'History\')">Report history</button><button class="secondary" onclick="show(\'Full Body Scan\')">New scan</button></div>';
+}
+function historyPage(){return notice+(reports.length?reports.map(r=>'<div class="scan-result"><strong>'+r.kind+' #'+r.id+'</strong><p>'+escapeHtml(r.date)+'</p><button class="wide secondary" onclick="openReport('+r.id+')">View fictional report</button></div>').join('')+'<button class="wide secondary" onclick="clearReports()">Clear session history</button>':'<p>No fictional reports in this session.</p>')}
+function clearReports(){if(confirm('Clear all fictional reports in this session?')){reports=[];activeReport=null;show('History')}}
+function openReport(id){activeReport=reports.find(r=>r.id===id);show('Reports')}
+function dashboard(){
+ return notice+bodyVisual()+'<p>Virtual sensors: '+checked.size+'/11</p>'+(profile?'<p>Example BMI: <strong>'+fmt(profile.bmi)+'</strong></p>':'<p>No example profile entered.</p>')+prerequisites()+'<h2>Virtual monitoring</h2><p id="dashlog" aria-live="polite" style="white-space:pre-line">Waiting for virtual monitoring.</p><div id="dashEvents"></div><div class="actions"><button onclick="paused=!paused;this.textContent=paused?\'▶ Resume\':\'Ⅱ Pause\';if(!paused)tick(true)">'+(paused?'▶ Resume':'Ⅱ Pause')+'</button><button class="secondary" onclick="tick(true)" '+(!ready()?'disabled':'')+'>Refresh scan</button></div><button class="wide" onclick="saveDash()" '+(!ready()?'disabled':'')+'>Save fictional report</button><button class="wide secondary" onclick="show(\'Full Body Scan\')">Full Body Scan</button>';
+}
+function tick(force=false){if(!ready()){$('dashlog').textContent='Waiting for calibration and example profile.';return}if(!paused||force||!lastEvents){lastEvents=events();cycle++}
+ $('dashlog').textContent='Virtual cycle '+cycle+' · '+(paused?'Paused':'Simulated');
+ $('dashEvents').innerHTML=lastEvents.map(e=>'<details class="scan-result"><summary>'+e.name+'</summary><p>'+ (e.triggered?'Fictional event triggered':'Fictional event not triggered')+'</p><p>Game weight: '+e.weight+'% — not a personal health risk.</p><p>'+scenarioLimits[e.name]+'</p><p>No real biological measurements were collected.</p></details>').join('');
+}
+function saveDash(){if(!ready())return;if(!lastEvents)tick(true);saveReport(lastEvents.map(e=>({...e})),'Dashboard snapshot');show('Reports')}
+show('Welcome');
+if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(e=>console.warn('Offline setup unavailable',e));
