@@ -120,7 +120,16 @@ const reportSources={
  lipid:['MedlinePlus — Cholesterol levels','https://medlineplus.gov/cholesterollevelswhatyouneedtoknow.html'],
  cholesterol:['NHLBI — Total cholesterol categories','https://www.nhlbi.nih.gov/files/docs/guidelines/atglance.pdf'],
  oxygen:['MedlinePlus — Pulse oximetry','https://medlineplus.gov/lab-tests/pulse-oximetry/'],
- bmi:['CDC — Adult BMI categories','https://www.cdc.gov/bmi/adult-calculator/bmi-categories.html']
+ bmi:['CDC — Adult BMI categories','https://www.cdc.gov/bmi/adult-calculator/bmi-categories.html'],
+ ecg:['MedlinePlus — Electrocardiogram','https://medlineplus.gov/lab-tests/electrocardiogram/'],
+ liver:['MedlinePlus — Liver function tests','https://medlineplus.gov/lab-tests/liver-function-tests/'],
+ lung:['MedlinePlus — Lung function tests','https://medlineplus.gov/lab-tests/lung-function-tests/'],
+ neuro:['MedlinePlus — Neurological exam','https://medlineplus.gov/lab-tests/neurological-exam/'],
+ kidney:['NIDDK — Kidney tests and diagnosis','https://www.niddk.nih.gov/health-information/kidney-disease/chronic-kidney-disease-ckd/tests-diagnosis'],
+ thyroid:['MedlinePlus — TSH test','https://medlineplus.gov/lab-tests/tsh-thyroid-stimulating-hormone-test/'],
+ cbc:['MedlinePlus — Complete blood count','https://medlineplus.gov/lab-tests/complete-blood-count-cbc/'],
+ crp:['MedlinePlus — C-reactive protein test','https://medlineplus.gov/lab-tests/c-reactive-protein-crp-test/'],
+ fsh:['MedlinePlus — FSH test','https://medlineplus.gov/lab-tests/follicle-stimulating-hormone-fsh-levels-test/']
 };
 // Bounds and interpretations are intentionally separate from sample generator settings.
 const referenceReadings={
@@ -184,6 +193,117 @@ const conceptDescriptions=[
  ['Illustrates skin temperature; surface temperature is not core body temperature and varies by site and environment.','Illustrates skin moisture, not a validated hydration or skin-barrier test.','Illustrates electrical properties of the skin, not a medical conductance measurement.','Illustrates a synthetic surface signal, not a skin examination.'],
  ['Illustrates reproductive hormone signaling, not a laboratory hormone result.','Illustrates blood movement in the pelvic region, not measured circulation.','Illustrates tissue response, not imaging or a tissue examination.','Illustrates recurring reproductive signals, not a cycle, fertility or health assessment.']
 ];
+
+// Interpretation of synthetic values for education only; no estimate of personal health.
+function exampleBP(s,d){
+ if(!Number.isFinite(s)||!Number.isFinite(d)||s<=0||d<=0||s<=d)return {category:'Example pair not interpretable',detail:'Systolic pressure should exceed diastolic pressure in a valid paired reading.',color:'neutral'};
+ const low=s<90||d<60;
+ let category,color;
+ if(s>180||d>120){category='Severe high-pressure example range';color='red'}
+ else if(s>=140||d>=90){category='Stage 2 high-pressure example range';color='red'}
+ else if(s>=130||d>=80){category='Stage 1 high-pressure example range';color='red'}
+ else if(s>=120){category='Elevated pressure example range';color='yellow'}
+ else if(low){category='Below common resting reference';color='blue'}
+ else{category='Typical resting example range';color='green'}
+ const detail=(s>=130||d>=80?'The higher category of the two components determines the high-pressure category.':s>=120?'The upper number is elevated while the lower number is below the high-pressure cutoff.':low?'At least one component is below the usual resting reference.':'Both numbers fit the common resting reference.')+(low&&(s>=120||d>=80)?' One component is also below the usual resting reference; the pair needs context.':'')+' No real pressure was measured; a clinical diagnosis requires properly obtained readings.';
+ return {category,detail,color};
+}
+function namedReading(panel,label){
+ return panel.readings.find(r=>r.label===label)||null;
+}
+function sampleStatus(panel,label){
+ const r=namedReading(panel,label);
+ if(!r)return 'not included';
+ const a=readingAnalysis(panel,r,panel.readings.indexOf(r));
+ return r.value+' '+r.unit+' ('+a.status.toLowerCase()+')';
+}
+function exampleValue(panel,label){
+ const row=namedReading(panel,label);return row?Number(row.value):NaN;
+}
+function specificReadingAnalysis(row){
+ const v=Number(row.value),r=referenceGauge(row.label,v);
+ if(!r)return null;
+ switch(row.label){
+ case 'Heart rate':return v<60?'The example has fewer than 60 beats per minute. A low resting pulse can be seen with physical conditioning or medicines, but pulse rhythm and symptoms matter.':v>100?'The example exceeds 100 beats per minute at rest. A faster rate can reflect activity, stress, or illness; the rate alone does not identify the cause.':'The example fits the usual resting pulse interval. Heart rate measures speed, not whether the rhythm is regular or circulation is adequate.';
+ case 'Systolic blood pressure':return v<90?'This upper number is below the common resting reference. The lower number and actual clinical context are essential.':v<120?'The upper number falls within the typical resting interval. The lower number could still place the pair in a higher category.':v<130?'This upper number meets the elevated component threshold. The paired lower number determines whether the complete reading is in a higher category.':'This upper number reaches a high-pressure component threshold. The complete pair and repeated validated measurements matter.';
+ case 'Diastolic blood pressure':return v<60?'The lower number is below the common resting reference. A single component cannot establish low blood pressure.':v<80?'The lower number falls within the usual resting interval. It does not rule out an elevated upper number.':'This lower number reaches a high-pressure component threshold, even if the upper number is below 130.';
+ case 'Sample glucose':return v<70?'The example falls below the commonly used fasting reference interval. Actual interpretation depends on measurement conditions, medicines and symptoms.':v<100?'If this were a fasting blood sample, the number would fit the usual reference. A single fasting result does not describe long-term glucose patterns.':v<126?'If obtained by a properly performed fasting test, this value would be in the prediabetes screening interval. Meals, illness, medications, and testing conditions affect actual results.':'If obtained by a valid fasting lab test, the example reaches the diabetes screening threshold; the diagnosis ordinarily requires confirmation. No blood sample was collected here.';
+ case 'Sample total cholesterol':return v<200?'This total falls below the desirable cutoff. Total cholesterol combines multiple types of cholesterol, so it cannot establish cardiovascular risk by itself.':v<240?'This hypothetical total lies in the borderline-high interval. The amount carried by LDL and HDL, along with history and other risk factors, determines its significance.':'This hypothetical total reaches the high category. A full lipid panel is needed to understand which lipoproteins contribute.';
+ case 'Sample triglycerides':return v<150?'The hypothetical value is below the usual desirable adult threshold. Other lipid measurements can still be outside their references.':v<200?'The example falls in the borderline-high range. Triglycerides vary with meals and metabolic conditions; the sampling context matters.':'The example reaches the high triglyceride category. A real lipid test and clinical context would be needed to determine its significance.';
+ case 'Breathing rate':return v<12?'The example is below the usual resting breathing interval. Actual rate varies with sleep, medication and clinical context.':v>18?'The example exceeds the usual resting rate. Activity, stress and illness can change measured breathing; rate does not measure gas exchange.':'The example fits the conventional resting interval. It describes breathing frequency, not lung capacity or oxygen transfer.';
+ case 'Oxygen saturation sample':return v<=92?'The example is in a lower oxygen-saturation band. Actual oxygen readings depend on measurement accuracy, altitude and clinical context; the generated number is not a medical alert.':v<95?'The example is below the usual saturation interval. Real pulse oximetry readings depend on device performance and the measurement context.':'The example fits the usual saturation interval. Oxygen saturation and breathing rate measure different aspects of respiration; neither alone establishes lung health.';
+ default:return null;
+ }
+}
+const moduleClinicalContext=[
+ {test:'Properly measured pulse and repeat blood pressure readings; an ECG records heart electrical activity when clinically indicated.',limit:'These readings do not show vessel blockages, electrical rhythm or heart pumping strength.',sources:['bp','ecg']},
+ {test:'A laboratory fasting glucose test or A1C (longer-term glucose patterns), and a full lipid panel including LDL and HDL. A liver panel measures substances such as liver enzymes and bilirubin when indicated.',limit:'No glucose or lipid blood test or liver or pancreatic function test was performed.',sources:['diabetes','lipid','liver']},
+ {test:'Standardized joint range-of-motion and strength testing, alongside physical examination and functional history.',limit:'A numerical difference between sides does not establish injury, arthritis or disability.',sources:[]},
+ {test:'Measured resting respiratory rate, pulse oximetry and, when appropriate, lung-function testing such as spirometry for airflow.',limit:'No airflow, lung-volume measurement, or oxygen measurement was performed.',sources:['vital','oxygen','lung']},
+ {test:'Neurological examination can assess reflexes, strength, sensation, coordination and other functions; specialized tests depend on the clinical question.',limit:'The sample response times and arbitrary signals cannot establish nerve damage, stroke or brain function.',sources:['neuro']},
+ {test:'Symptoms, history, abdominal examination and appropriate tests selected for the clinical concern.',limit:'Bowel sound examples cannot diagnose obstruction, digestion problems, or hydration status.',sources:[]},
+ {test:'Blood creatinine may be used to estimate filtration (eGFR); urine albumin can help detect kidney damage. Other urine tests may be used when appropriate.',limit:'The filtration demo is not eGFR. Neither the kidney nor bladder has been tested.',sources:['kidney']},
+ {test:'Laboratory TSH and free T4 may be used to assess thyroid function; other hormone tests depend on the clinical question.',limit:'The arbitrary signals are not measured TSH, thyroid hormones, insulin or cortisol concentrations.',sources:['thyroid']},
+ {test:'A complete blood count measures blood-cell quantities. CRP is an inflammation marker; it is not a test for the specific cause of inflammation.',limit:'Synthetic cell, inflammation and antibody signals cannot show infection, allergy or immunity.',sources:['cbc','crp']},
+ {test:'A clinical examination can assess lymph nodes and tissue swelling. Imaging may be selected when indicated.',limit:'These arbitrary values do not measure lymph transport or establish a lymphatic condition.',sources:[]},
+ {test:'Examination of skin appearance and symptoms, and an appropriate temperature measurement when needed.',limit:'Skin surface temperature varies with the site and environment; it is not the same as internal body temperature.',sources:[]},
+ {test:'History and examination appropriate to the individual; when indicated, laboratory hormone tests such as FSH may help answer certain reproductive questions.',limit:'No anatomy, fertility, menstrual status or reproductive hormone level can be inferred from this example.',sources:['fsh']}
+];
+function moduleAnalysis(panel){
+ const ctx=moduleClinicalContext[panel.module],readings=panel.readings;
+ const comparable=readings.filter(r=>gaugeColorFor(r)!=='neutral');
+ const exceptional=comparable.filter(r=>gaugeColorFor(r)!=='green');
+ let observation='This module provides concepts rather than clinically interpretable results. Its synthetic signals do not have reference intervals.';
+ let extra=null;
+ switch(panel.module){
+ case 0:{
+  const s=exampleValue(panel,'Systolic blood pressure'),d=exampleValue(panel,'Diastolic blood pressure'),pair=exampleBP(s,d);
+  observation='Pulse: '+sampleStatus(panel,'Heart rate')+'. A pulse is a measurement of beat frequency, while blood pressure describes arterial pressure.';
+  if(Number.isFinite(s)&&Number.isFinite(d))extra={title:'Blood pressure pair: '+s+'/'+d+' mmHg',status:pair.category,color:pair.color,detail:pair.detail};
+  break;
+ }
+ case 1:observation='Hypothetical fasting glucose: '+sampleStatus(panel,'Sample glucose')+'. Total cholesterol: '+sampleStatus(panel,'Sample total cholesterol')+'. Triglycerides: '+sampleStatus(panel,'Sample triglycerides')+'. These reflect different metabolic processes; one value does not explain the others or a specific disease.';break;
+ case 2:{
+  const left=exampleValue(panel,'Left knee flexion'),right=exampleValue(panel,'Right knee flexion');
+  observation=Number.isFinite(left)&&Number.isFinite(right)?'Left knee: '+left+'°, right knee: '+right+'°. Absolute difference: '+Math.abs(left-right).toFixed(0)+'°. This is an arithmetic comparison of generated samples, not a clinical judgment about movement.':'The synthetic motion examples lack a standardized testing protocol.';
+  observation+=' Grip strength in this example is '+(namedReading(panel,'Grip force')?.value??'not available')+' kgf; interpretation would require a standardized method and context.';
+  break;
+ }
+ case 3:observation='Breathing frequency: '+sampleStatus(panel,'Breathing rate')+'. Oxygen saturation: '+sampleStatus(panel,'Oxygen saturation sample')+'. Breathing rate describes how often breaths occur; saturation estimates oxygen carried in blood. One typical example does not cancel an outside-reference example.';break;
+ case 4:observation='Response-time example: '+(namedReading(panel,'Reaction time')?.value??'not available')+' ms; side-to-side difference: '+(namedReading(panel,'Left/right response difference')?.value??'not available')+' ms. Task, timing method and conditions are unspecified, so no clinical cutoff applies.';break;
+ case 5:observation='The example contains '+(namedReading(panel,'Bowel sound events')?.value??'no')+' generated bowel-sound events per minute, along with arbitrary digestive signals. The count alone has no established interpretation in this simulator.';break;
+ case 6:observation='The filtration, flow, bladder and fluid-balance values are artificial indices, not quantified measurements of blood filtration, urine output or bladder pressure.';break;
+ case 7:observation='Four conceptual signals illustrate thyroid, insulin, adrenal and hormone rhythms. None is a measured hormone concentration or a test for an endocrine condition.';break;
+ case 8:observation='The cell, antibody and inflammation examples represent different immune concepts. No blood cells, antibodies or inflammatory markers were measured.';break;
+ case 9:observation='The lymph flow, node and drainage examples do not measure the size of lymph nodes or the movement of fluid in the actual body.';break;
+ case 10:observation='Generated skin surface temperature: '+(namedReading(panel,'Surface temperature example')?.value??'not available')+' °C. Skin readings depend on measurement location and the surroundings. They cannot establish fever or internal body temperature.';break;
+ case 11:observation='Synthetic reproductive signals illustrate hormone, circulation and tissue concepts. They cannot establish reproductive anatomy, fertility or hormonal function.';break;
+ }
+ return {observation,extra,comparable:comparable.length,outside:exceptional.length,test:ctx.test,limit:ctx.limit,sources:ctx.sources};
+}
+function moduleAnalysisMarkup(panel){
+ const a=moduleAnalysis(panel),count=a.comparable;
+ return '<div class="system-analysis"><h4>System interpretation</h4><p class="system-coverage">'+(count?escapeHtml(a.outside+' outside reference · '+(count-a.outside)+' within reference · '+(panel.readings.length-count)+' not comparable'):'No clinically comparable sample readings')+'</p>'+(a.extra?'<div class="paired-finding '+a.extra.color+'"><strong>'+escapeHtml(a.extra.title)+'</strong><span class="analysis-status '+a.extra.color+'">'+escapeHtml(a.extra.status)+'</span><p>'+escapeHtml(a.extra.detail)+'</p></div>':'')+'<p><strong>What the sample shows:</strong> '+escapeHtml(a.observation)+'</p><p><strong>What it cannot tell us:</strong> '+escapeHtml(a.limit)+'</p><p><strong>Real-world assessment examples:</strong> '+escapeHtml(a.test)+'</p>'+(a.sources.length?'<div class="system-sources">'+a.sources.map(key=>'<a class="analysis-source" href="'+reportSources[key][1]+'" target="_blank" rel="noopener noreferrer">'+escapeHtml(reportSources[key][0])+'</a>').join('')+'</div>':'')+'</div>';
+}
+function reportHighlights(r){
+ const results=[];
+ for(const p of r.panels){
+  for(const [i,row] of p.readings.entries()){
+   const color=gaugeColorFor(row);
+   if(color==='neutral'||color==='green')continue;
+   const info=readingAnalysis(p,row,i);
+   results.push({module:p.module,label:row.label,value:row.value+' '+row.unit,status:info.status,color,analysis:info.analysis});
+  }
+ }
+ return results;
+}
+function reportHighlightsMarkup(r){
+ const list=reportHighlights(r),stats=reportAnalysisStats(r),total=stats.within+stats.outside;
+ const coverage=r.panels.length+' of '+modules.length+' body systems simulated; '+total+' of '+(total+stats.neutral)+' generated module readings have a stated comparison reference.';
+ const empty=total?'All comparable sample readings fall within their stated ranges. This is not evidence that a person or any organ is healthy.':'This scan has no readings with an applicable clinical comparison. It is an educational demonstration only.';
+ return '<div class="report-findings"><h2>Key findings in this example</h2><p>'+escapeHtml(coverage)+'</p>'+(list.length?'<div class="finding-list">'+list.map(f=>'<a class="finding-row" href="#report-module-'+f.module+'"><div class="finding-top"><strong>'+escapeHtml(f.label)+'</strong><span class="analysis-status '+f.color+'">'+escapeHtml(f.status)+'</span></div><span class="finding-value">'+escapeHtml(f.value)+'</span><small>'+escapeHtml(modules[f.module])+' · View system interpretation</small></a>').join('')+'</div>':'<p class="notice">'+escapeHtml(empty)+'</p>')+'<p class="muted">These are educational comparisons, grouped by body system, not a ranking of medical risk. No disease has been detected and no particular tests or treatments are recommended based on this simulation.</p><details><summary>Jump to a scanned body system</summary><div class="system-nav">'+r.panels.map(p=>'<a href="#report-module-'+p.module+'">'+escapeHtml(modules[p.module])+'</a>').join('')+'</div></details></div>';
+}
+
 const moduleNotes=[
  'The heart and vessels circulate blood. Actual cardiovascular assessment may use a pulse, blood pressure measurements, examination or ECG.',
  'Metabolism involves energy use and storage. Real blood glucose and lipid tests require appropriate sampling; these examples cannot identify a metabolic disorder.',
@@ -200,9 +320,9 @@ const moduleNotes=[
 ];
 function readingAnalysis(panel,row,index){
  const spec=referenceReadings[row.label],v=Number(row.value);
- if(spec&&Number.isFinite(v)){
+ if(spec&&referenceGauge(row.label,v)){
   const status=spec.classify(v),within=status.startsWith('Within');
-  return {range:spec.range,status,tone:within?'within':'outside',meaning:spec.meaning,analysis:spec.explain?spec.explain(v):within?'The generated number falls within this educational reference.':'The generated number falls outside the stated educational reference.',note:spec.note,source:spec.source};
+  return {range:spec.range,status,tone:within?'within':'outside',meaning:spec.meaning,analysis:specificReadingAnalysis(row)||(within?'The generated number falls within this educational reference.':'The generated number falls outside the stated educational reference.'),note:spec.note,source:spec.source};
  }
  const demo=row.unit==='demo units';
  return {range:demo?'Not applicable — fictional units':'No single comparison range for this sample',status:demo?'Demo only':'Context needed',tone:'neutral',meaning:conceptDescriptions[panel.module]?.[index]||'Illustrative sample.',analysis:demo?'This synthetic number has no clinical scale; neither a higher nor lower number establishes disease or health.':'This example lacks the specific measurement protocol and individual context needed to classify it.',note:''};
@@ -225,7 +345,7 @@ function reportSourceMarkup(){
 }
 
 function panelMarkup(panel,detailed=false){
- if(detailed)return '<p class="muted">'+modulePanels[panel.module].focus+'</p><p class="sample-label">Generated example readings — not your readings</p><div class="analysis-list">'+panel.readings.map((row,i)=>readingCard(panel,row,i)).join('')+'</div><p class="module-context"><strong>About this system:</strong> '+moduleNotes[panel.module]+'</p>';
+ if(detailed)return '<p class="muted">'+modulePanels[panel.module].focus+'</p>'+moduleAnalysisMarkup(panel)+'<p class="sample-label">Generated example readings — not your readings</p><div class="analysis-list">'+panel.readings.map((row,i)=>readingCard(panel,row,i)).join('')+'</div><p class="module-context"><strong>About this system:</strong> '+moduleNotes[panel.module]+'</p>';
  return '<p class="muted">'+modulePanels[panel.module].focus+'</p><p class="sample-label">Generated example readings — not your readings</p><dl class="reading-grid">'+panel.readings.map(row=>'<div><dt>'+row.label+'</dt><dd>'+row.value+' <small>'+row.unit+'</small></dd></div>').join('')+'</dl>';
 }
 function scenarioMarkup(list){
@@ -415,7 +535,7 @@ function cancelScan(){clearInterval(scanTimer);scanTimer=null;scanProgress=0;sho
 function saveReport(e,kind,panels=samplePanels(),trend=[]){activeReport={id:nextReportId++,date:new Date().toLocaleString(),kind,profile:{...profile},events:e,panels:JSON.parse(JSON.stringify(panels)),trend:JSON.parse(JSON.stringify(trend))};reports.unshift(activeReport);if(historyEnabled)writeSavedHistory();else if(!historyBlocked)historyStatus='This report is held only in the current session.';return activeReport}
 function reportPage(r){
  if(!r)return notice+'<p>No fictional report yet.</p><button class="wide" onclick="scanSelection=null;show(\'Full Body Scan\')">Run full body scan</button>';
- return notice+'<div class="report-head"><strong>'+r.kind+' #'+r.id+'</strong><span class="pill">Fictional</span></div><p class="coverage">'+r.panels.length+' / '+modules.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' module readings · '+r.panels.reduce((total,panel)=>total+panel.organs.reduce((n,o)=>n+o.signals.length,0),0)+' organ demo signals</p><p class="muted">'+escapeHtml(r.date)+'</p><button class="wide" onclick="downloadDiagnosticPDF()">Download PDF report</button><button class="wide secondary" onclick="openComparison('+r.id+')" '+(reports.length<2?'disabled':'')+'>Compare with another report</button><p id="pdfStatus" class="muted" role="status"></p>'+(historyStatus?'<p class="muted" role="status">'+escapeHtml(historyStatus)+'</p>':'')+reportAnalysisSummary(r)+'<p>Sample readings are fictional. Only the original spreadsheet scenarios have arbitrary game weights. A non-triggered event is not evidence of health.</p>'+(r.trend?.length?trendSection(true):'')+r.panels.map(panel=>'<div class="scan-result"><h3>'+modules[panel.module]+'</h3>'+panelMarkup(panel,true)+'<h4>Organs and structures</h4>'+organLinks(panel.module,r.id)+'<h4>Fictional events</h4>'+scenarioMarkup(r.events.filter(e=>e.module===panel.module))+'</div>').join('')+reportSourceMarkup()+'<p class="muted">'+(historyEnabled?'Local report saving is enabled; snapshots can survive a reload. Manage storage in History.':'Report history is stored only in this open session and is cleared when you reload.')+'</p><div class="actions"><button onclick="show(\'History\')">Report history</button><button class="secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">New scan</button></div>';
+ return notice+'<div class="report-head"><strong>'+r.kind+' #'+r.id+'</strong><span class="pill">Fictional</span></div><p class="coverage">'+r.panels.length+' / '+modules.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' module readings · '+r.panels.reduce((total,panel)=>total+panel.organs.reduce((n,o)=>n+o.signals.length,0),0)+' organ demo signals</p><p class="muted">'+escapeHtml(r.date)+'</p><button class="wide" onclick="downloadDiagnosticPDF()">Download PDF report</button><button class="wide secondary" onclick="openComparison('+r.id+')" '+(reports.length<2?'disabled':'')+'>Compare with another report</button><p id="pdfStatus" class="muted" role="status"></p>'+(historyStatus?'<p class="muted" role="status">'+escapeHtml(historyStatus)+'</p>':'')+reportAnalysisSummary(r)+reportHighlightsMarkup(r)+'<p>Sample readings are fictional. Only the original spreadsheet scenarios have arbitrary game weights. A non-triggered event is not evidence of health.</p>'+(r.trend?.length?trendSection(true):'')+r.panels.map(panel=>'<div class="scan-result report-module" id="report-module-'+panel.module+'"><h3>'+modules[panel.module]+'</h3>'+panelMarkup(panel,true)+'<h4>Organs and structures</h4>'+organLinks(panel.module,r.id)+'<h4>Fictional events</h4>'+scenarioMarkup(r.events.filter(e=>e.module===panel.module))+'</div>').join('')+reportSourceMarkup()+'<p class="muted">'+(historyEnabled?'Local report saving is enabled; snapshots can survive a reload. Manage storage in History.':'Report history is stored only in this open session and is cleared when you reload.')+'</p><div class="actions"><button onclick="show(\'History\')">Report history</button><button class="secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">New scan</button></div>';
 }
 // Compare immutable session snapshots. Differences are arithmetic only.
 let compareA=null,compareB=null,compareModule='all';
