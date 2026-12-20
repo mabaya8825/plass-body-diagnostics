@@ -36,27 +36,48 @@ function createDiagnosticPDF(report,selectedModule=0,selectedSignal='module:0'){
  row('Organ demo signals',String(report.panels.reduce((n,p)=>n+(p.organs||[]).reduce((j,o)=>j+o.signals.length,0),0)));
  y-=8;paragraph('BMI is arithmetic and does not establish organ health. All sample readings and organ signals are generated fictional values; demo units have no clinical reference range.',10);
  y-=12;
+ section('Educational report analysis');
+ const stats=reportAnalysisStats(report);
+ row('Within educational reference',String(stats.within));
+ row('Outside educational reference',String(stats.outside));
+ row('No applicable comparison',String(stats.neutral));
+ paragraph('Counts refer to generated module readings only. Blood pressure components are counted separately; glucose is interpreted as a hypothetical fasting sample.',10,muted,80);
+ paragraph('Adult BMI reference (age 20+): 18.5 to less than 25 kg/m2. BMI compares weight to height and does not measure organ health or body composition.',10,muted,80);
+ y-=12;
  for(const panel of report.panels){
   const modEvents=report.events.filter(e=>e.module===panel.module),organRows=panel.organs||[];
-  // A whole module stays together on one page.
-  const height=74+panel.readings.length*17+organRows.length*35+Math.max(1,modEvents.length)*31;
-  ensure(height);
+  ensure(170);
   section(modules[panel.module]);
-  for(const reading of panel.readings)row(reading.label,reading.value+' '+reading.unit);
-  y-=2;text('Organ / structure demo signals',M+5,y,10,true,green);y-=15;
+  for(let i=0;i<panel.readings.length;i++){
+   const reading=panel.readings[i],a=readingAnalysis(panel,reading,i);
+   const fields=['Reference: '+a.range,'What it means: '+a.meaning,'Analysis: '+a.analysis+(a.note?' '+a.note:'')];
+   if(a.source)fields.push('Source: '+reportSources[a.source][0]);
+   const count=fields.reduce((n,t)=>n+wrap(t,80).length,0);
+   ensure(30+count*13);
+   text(reading.label+'  |  '+reading.value+' '+reading.unit,M,y,11,true,green);y-=15;
+   text('Status: '+a.status,M,y,10,true);y-=15;
+   for(const field of fields)paragraph(field,9,muted,80);
+   line(M,y,R,y);y-=9;
+  }
+  const context='About this system: '+moduleNotes[panel.module];
+  ensure(14*wrap(context,80).length+12);paragraph(context,10,ink,80);y-=6;
+  ensure(74);text('Organ / structure demo signals (no clinical range)',M+5,y,10,true,green);y-=15;
+  paragraph('These fictional values illustrate organ functions; they cannot determine organ health.',9,muted,80);
   for(const entry of organRows){
+   ensure(54);
    const organ=organs.find(o=>o[0]===entry.id);
    text(organ?.[2]||entry.id,M+5,y,10,true);y-=13;
-   for(let i=0;i<entry.signals.length;i++){
-    const sig=entry.signals[i],x=M+5+i*263;
-    text(sig.label+': '+sig.value+' '+sig.unit,x,y,8.5,false,muted);
-   }
-   y-=16;
+   for(const sig of entry.signals){text(sig.label+': '+sig.value+' '+sig.unit,M+5,y,9,false,muted);y-=12}
+   y-=6;
   }
+  ensure(55);
   if(modEvents.length){
    for(const event of modEvents){
+    const context=scenarioLimits[event.name]||'';
+    ensure(35+wrap(context,80).length*13);
     text(event.name,M+5,y,10,true);y-=13;
     text((event.triggered?'Fictional event triggered':'Fictional event not triggered')+' | Game weight '+event.weight+'% (not clinical probability)',M+5,y,9,false,muted);y-=16;
+    paragraph(context,9,muted,80);y-=5;
    }
   }else{paragraph('No spreadsheet event is defined. Sample signals only.',9);y-=1}
   y-=12;
@@ -90,6 +111,10 @@ function createDiagnosticPDF(report,selectedModule=0,selectedSignal='module:0'){
    ensure(155);const top=y;for(let j=0;j<2&&i+j<configs.length;j++)graph(configs[i+j][0],configs[i+j][1],M+j*270,top,258,143);y-=155;
   }
  }else{ensure(40);paragraph('No monitoring trend history was saved with this scan. Event game weights are arbitrary and not medical probabilities.',10)}
+ ensure(70);section('Educational reference sources');
+ for(const item of Object.values(reportSources)){
+  ensure(42);paragraph(item[0],10,ink,80);paragraph(item[1],9,muted,90);y-=5;
+ }
  if(cmd.length)pages.push(cmd);
  // Page objects, standard PDF fonts, and byte-accurate xref table for ASCII streams.
  const objects=[null,'<< /Type /Catalog /Pages 2 0 R >>',null,'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>'];
