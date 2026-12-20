@@ -233,6 +233,7 @@ function show(p){
  case 'Live Dashboard':body=dashboard();break;
  case 'Reports':body=reportPage(activeReport);break;
  case 'History':body=historyPage();break;
+ case 'Compare Reports':body=comparisonPage();break;
  }
  main.innerHTML='<section><h1>'+p+'</h1>'+body+'</section>';
  if(p==='Live Dashboard'){tick(false);dashTimer=setInterval(()=>tick(),monitorRate)}
@@ -300,10 +301,70 @@ function cancelScan(){clearInterval(scanTimer);scanTimer=null;scanProgress=0;sho
 function saveReport(e,kind,panels=samplePanels(),trend=[]){activeReport={id:reports.length+1,date:new Date().toLocaleString(),kind,profile:{...profile},events:e,panels:JSON.parse(JSON.stringify(panels)),trend:JSON.parse(JSON.stringify(trend))};reports.unshift(activeReport);return activeReport}
 function reportPage(r){
  if(!r)return notice+'<p>No fictional report yet.</p><button class="wide" onclick="scanSelection=null;show(\'Full Body Scan\')">Run full body scan</button>';
- return notice+'<div class="report-head"><strong>'+r.kind+' #'+r.id+'</strong><span class="pill">Fictional</span></div><p class="coverage">'+r.panels.length+' / '+modules.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' module readings · '+r.panels.reduce((total,panel)=>total+panel.organs.reduce((n,o)=>n+o.signals.length,0),0)+' organ demo signals</p><p class="muted">'+escapeHtml(r.date)+'</p><button class="wide" onclick="downloadDiagnosticPDF()">Download PDF report</button><p id="pdfStatus" class="muted" role="status"></p><p>Example BMI: <strong>'+fmt(r.profile.bmi)+'</strong> · '+categories[band(r.profile.bmi)]+'</p><p>Sample readings are fictional. Only the original spreadsheet scenarios have arbitrary game weights. A non-triggered event is not evidence of health.</p>'+(r.trend?.length?trendSection(true):'')+r.panels.map(panel=>'<div class="scan-result"><h3>'+modules[panel.module]+'</h3>'+panelMarkup(panel)+'<h4>Organs and structures</h4>'+organLinks(panel.module,r.id)+'<h4>Fictional events</h4>'+scenarioMarkup(r.events.filter(e=>e.module===panel.module))+'</div>').join('')+'<p class="muted">Report history is stored only in this open session and is cleared when you reload.</p><div class="actions"><button onclick="show(\'History\')">Report history</button><button class="secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">New scan</button></div>';
+ return notice+'<div class="report-head"><strong>'+r.kind+' #'+r.id+'</strong><span class="pill">Fictional</span></div><p class="coverage">'+r.panels.length+' / '+modules.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' module readings · '+r.panels.reduce((total,panel)=>total+panel.organs.reduce((n,o)=>n+o.signals.length,0),0)+' organ demo signals</p><p class="muted">'+escapeHtml(r.date)+'</p><button class="wide" onclick="downloadDiagnosticPDF()">Download PDF report</button><button class="wide secondary" onclick="openComparison('+r.id+')" '+(reports.length<2?'disabled':'')+'>Compare with another report</button><p id="pdfStatus" class="muted" role="status"></p><p>Example BMI: <strong>'+fmt(r.profile.bmi)+'</strong> · '+categories[band(r.profile.bmi)]+'</p><p>Sample readings are fictional. Only the original spreadsheet scenarios have arbitrary game weights. A non-triggered event is not evidence of health.</p>'+(r.trend?.length?trendSection(true):'')+r.panels.map(panel=>'<div class="scan-result"><h3>'+modules[panel.module]+'</h3>'+panelMarkup(panel)+'<h4>Organs and structures</h4>'+organLinks(panel.module,r.id)+'<h4>Fictional events</h4>'+scenarioMarkup(r.events.filter(e=>e.module===panel.module))+'</div>').join('')+'<p class="muted">Report history is stored only in this open session and is cleared when you reload.</p><div class="actions"><button onclick="show(\'History\')">Report history</button><button class="secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">New scan</button></div>';
 }
-function historyPage(){return notice+(reports.length?reports.map(r=>'<div class="scan-result"><strong>'+r.kind+' #'+r.id+'</strong><p>'+escapeHtml(r.date)+'</p><p class="muted">'+r.panels.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' module readings · '+r.panels.reduce((total,panel)=>total+panel.organs.reduce((n,o)=>n+o.signals.length,0),0)+' organ demo signals</p><button class="wide secondary" onclick="openReport('+r.id+')">View fictional report</button></div>').join('')+'<button class="wide secondary" onclick="clearReports()">Clear session history</button>':'<p>No fictional reports in this session.</p>')}
-function clearReports(){if(confirm('Clear all fictional reports in this session?')){reports=[];activeReport=null;show('History')}}
+// Compare immutable session snapshots. Differences are arithmetic only.
+let compareA=null,compareB=null,compareModule='all';
+function comparisonDefaults(){
+ if(reports.length<2)return;
+ if(!reports.some(r=>r.id===compareA))compareA=reports[1].id;
+ if(!reports.some(r=>r.id===compareB))compareB=reports[0].id;
+ if(compareA===compareB)compareA=reports.find(r=>r.id!==compareB).id;
+}
+function openComparison(id=null){
+ if(id!==null&&reports.length>=2){
+  compareB=id;compareA=(reports.find(r=>r.id<id)||reports.find(r=>r.id!==id))?.id??null;
+ }
+ compareModule='all';show('Compare Reports');window.scrollTo(0,0);
+}
+function compareSelection(){
+ compareA=Number($('compareA').value);compareB=Number($('compareB').value);compareModule='all';
+ $('compareContent').innerHTML=comparisonContent();
+}
+function compareFilter(){compareModule=$('compareModule').value;$('compareContent').innerHTML=comparisonContent()}
+function swapComparison(){[compareA,compareB]=[compareB,compareA];show('Compare Reports')}
+function diffNumber(a,b,dp=1){
+ const n=Number(b)-Number(a),rounded=Number(n.toFixed(dp));
+ return (rounded>0?'+':'')+rounded.toFixed(dp);
+}
+function readDifference(a,b){
+ if(!a||!b||a.unit!==b.unit)return '—';
+ const precision=Math.max((String(a.value).split('.')[1]||'').length,(String(b.value).split('.')[1]||'').length);
+ return diffNumber(a.value,b.value,precision);
+}
+function compareTable(rows,heading='Reading / unit'){
+ return '<table class="compare-table"><thead><tr><th>'+heading+'</th><th>A</th><th>B</th><th>B − A</th></tr></thead><tbody>'+rows.map(row=>'<tr><th scope="row">'+escapeHtml(row.label)+'</th><td>'+escapeHtml(row.a)+'</td><td>'+escapeHtml(row.b)+'</td><td class="delta">'+escapeHtml(row.delta)+'</td></tr>').join('')+'</tbody></table>';
+}
+function compareReadingRows(a,b){
+ const left=a||[],right=b||[],labels=[...new Set([...left,...right].map(v=>v.label))];
+ return labels.map(label=>{const x=left.find(v=>v.label===label),y=right.find(v=>v.label===label);return {label:label+' ('+(x?.unit||y?.unit||'')+')',a:x?.value??'—',b:y?.value??'—',delta:readDifference(x,y)}});
+}
+function eventComparison(a,b,i){
+ const left=a.events.filter(e=>e.module===i),right=b.events.filter(e=>e.module===i),names=[...new Set([...left,...right].map(e=>e.name))];
+ if(!names.length)return '<p class="muted">No weighted spreadsheet event for this module.</p>';
+ const status=e=>!e?'Not included':e.triggered?'Triggered':'Not triggered';
+ return '<ul class="compare-events">'+names.map(name=>{const x=left.find(e=>e.name===name),y=right.find(e=>e.name===name);return '<li><strong>'+name+'</strong><p>A: '+status(x)+(x?' ('+x.weight+'% game weight)':'')+'<br>B: '+status(y)+(y?' ('+y.weight+'% game weight)':'')+'</p></li>'}).join('')+'</ul>';
+}
+function comparedModule(a,b,i){
+ const left=a.panels.find(p=>p.module===i),right=b.panels.find(p=>p.module===i);
+ if(!left||!right)return '<div class="scan-result"><h3>'+modules[i]+'</h3><p class="muted">Not comparable: '+(!left&&!right?'not included in either report':!left?'not included in report A':'not included in report B')+'.</p></div>';
+ const organIds=[...new Set([...(left.organs||[]),...(right.organs||[])].map(o=>o.id))];
+ return '<div class="scan-result"><h3>'+modules[i]+'</h3>'+compareTable(compareReadingRows(left.readings,right.readings))+'<details class="compare-details"><summary>Organ signals ('+organIds.length+' structures)</summary>'+organIds.map(id=>{const o=organs.find(o=>o[0]===id),x=left.organs.find(v=>v.id===id),y=right.organs.find(v=>v.id===id);return '<h4>'+o[2]+'</h4>'+compareTable(compareReadingRows(x?.signals,y?.signals),'Demo signal / unit')}).join('')+'</details><details class="compare-details"><summary>Fictional event comparison</summary>'+eventComparison(a,b,i)+'</details></div>';
+}
+function comparisonContent(){
+ const a=reports.find(r=>r.id===compareA),b=reports.find(r=>r.id===compareB);
+ if(!a||!b||a.id===b.id)return '<p class="notice">Select two different saved reports.</p>';
+ const includedA=a.panels.map(p=>p.module),includedB=b.panels.map(p=>p.module),shared=includedA.filter(i=>includedB.includes(i)),union=[...new Set([...includedA,...includedB])];
+ const metrics=[['Height (cm)',a.profile.m*100,b.profile.m*100],['Weight (lb)',a.profile.k/.45359237,b.profile.k/.45359237],['Calculated BMI',a.profile.bmi,b.profile.bmi]];
+ return '<div class="compare-summary"><p><strong>A · #'+a.id+' '+a.kind+'</strong><br><small>'+escapeHtml(a.date)+'</small></p><p><strong>B · #'+b.id+' '+b.kind+'</strong><br><small>'+escapeHtml(b.date)+'</small></p></div><p class="coverage">'+shared.length+' shared modules · '+(union.length-shared.length)+' included in only one report</p><p class="notice">Positive and negative differences are arithmetic only. These fictional readings do not indicate improvement, deterioration, diagnosis or health status. The reports may use different example body profiles.</p><h2>Example body profile</h2>'+compareTable(metrics.map(([label,x,y])=>({label,a:x.toFixed(1),b:y.toFixed(1),delta:diffNumber(x.toFixed(1),y.toFixed(1))})),'Measurement')+'<p class="muted">A: '+categories[band(a.profile.bmi)]+' · B: '+categories[band(b.profile.bmi)]+'</p><h2>Module comparison</h2><label>Filter module<select id="compareModule" onchange="compareFilter()"><option value="all">All modules included in either report</option>'+union.slice().sort((x,y)=>x-y).map(i=>'<option value="'+i+'" '+(String(i)===compareModule?'selected':'')+'>'+modules[i]+(shared.includes(i)?'':' (one report only)')+'</option>').join('')+'</select></label>'+(shared.length?'':'<p class="muted">There are no shared modules. Only the example body profile can be compared.</p>')+(compareModule==='all'?union.slice().sort((x,y)=>x-y):union.includes(Number(compareModule))?[Number(compareModule)]:union.slice().sort((x,y)=>x-y)).map(i=>comparedModule(a,b,i)).join('');
+}
+function comparisonPage(){
+ if(reports.length<2)return notice+'<p>Save at least two fictional scans or dashboard snapshots to compare.</p><button class="wide" onclick="show(\'Full Body Scan\')">Run a scan</button><button class="wide secondary" onclick="show(\'History\')">Report history</button>';
+ comparisonDefaults();const opts=id=>reports.map(r=>'<option value="'+r.id+'" '+(r.id===id?'selected':'')+'>#'+r.id+' '+r.kind+' - '+escapeHtml(r.date)+'</option>').join('');
+ return notice+'<div class="compare-select"><label>Report A<select id="compareA" onchange="compareSelection()">'+opts(compareA)+'</select></label><label>Report B<select id="compareB" onchange="compareSelection()">'+opts(compareB)+'</select></label></div><button class="secondary wide" onclick="swapComparison()">Swap A and B</button><div id="compareContent">'+comparisonContent()+'</div><button class="wide secondary" onclick="show(\'History\')">Back to history</button>';
+}
+function historyPage(){return notice+(reports.length>=2?'<button class="wide" onclick="openComparison()">Compare reports</button>':'')+(reports.length?reports.map(r=>'<div class="scan-result"><strong>'+r.kind+' #'+r.id+'</strong><p>'+escapeHtml(r.date)+'</p><p class="muted">'+r.panels.length+' modules · '+r.panels.reduce((total,panel)=>total+panel.readings.length,0)+' module readings · '+r.panels.reduce((total,panel)=>total+panel.organs.reduce((n,o)=>n+o.signals.length,0),0)+' organ demo signals</p><button class="wide secondary" onclick="openReport('+r.id+')">View fictional report</button></div>').join('')+'<button class="wide secondary" onclick="clearReports()">Clear session history</button>':'<p>No fictional reports in this session.</p>')}
+function clearReports(){if(confirm('Clear all fictional reports in this session?')){reports=[];activeReport=null;compareA=null;compareB=null;compareModule='all';show('History')}}
 function openReport(id){activeReport=reports.find(r=>r.id===id);show('Reports')}
 function dashboard(){
  return notice+bodyVisual()+'<p>Virtual sensors: '+checked.size+'/11</p>'+(profile?'<p>Example BMI: <strong>'+fmt(profile.bmi)+'</strong></p>':'<p>No example profile entered.</p>')+prerequisites()+'<h2>Virtual monitoring</h2><p id="dashlog" aria-live="polite" style="white-space:pre-line">Waiting for virtual monitoring.</p><div class="actions"><button onclick="paused=!paused;this.textContent=paused?\'▶ Resume\':\'Ⅱ Pause\';tick(!paused)">'+(paused?'▶ Resume':'Ⅱ Pause')+'</button><button class="secondary" onclick="tick(true)" '+(!ready()?'disabled':'')+'>Refresh scan</button></div><button class="wide" onclick="saveDash()" '+(!ready()?'disabled':'')+'>Save fictional report</button>'+trendSection()+'<div id="dashEvents"></div><button class="wide secondary" onclick="scanSelection=null;show(\'Full Body Scan\')">Full Body Scan</button>';
