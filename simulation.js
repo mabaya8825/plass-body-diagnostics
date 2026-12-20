@@ -138,23 +138,23 @@ const referenceReadings={
 // Marker selection follows the actual numeric cutoffs, including exact boundaries.
 const referenceBands={
  'Heart rate':[
-  ['yellow','Below','<60',v=>v<60],['green','Typical','60–100',v=>v>=60&&v<=100],['yellow','Above','>100',v=>v>100]],
+  ['blue','Below','<60',v=>v<60],['green','Typical','60–100',v=>v>=60&&v<=100],['yellow','Above','>100',v=>v>100]],
  'Systolic blood pressure':[
-  ['yellow','Below','<90',v=>v<90],['green','Typical','90–<120',v=>v>=90&&v<120],['yellow','Elevated','120–<130',v=>v>=120&&v<130],['red','High','≥130',v=>v>=130]],
+  ['blue','Below','<90',v=>v<90],['green','Typical','90–<120',v=>v>=90&&v<120],['yellow','Elevated','120–<130',v=>v>=120&&v<130],['red','High','≥130',v=>v>=130]],
  'Diastolic blood pressure':[
-  ['yellow','Below','<60',v=>v<60],['green','Typical','60–<80',v=>v>=60&&v<80],['red','High','≥80',v=>v>=80]],
+  ['blue','Below','<60',v=>v<60],['green','Typical','60–<80',v=>v>=60&&v<80],['red','High','≥80',v=>v>=80]],
  'Sample glucose':[
-  ['yellow','Below','<70',v=>v<70],['green','Typical','70–<100',v=>v>=70&&v<100],['yellow','Elevated','100–<126',v=>v>=100&&v<126],['red','High','≥126',v=>v>=126]],
+  ['blue','Below','<70',v=>v<70],['green','Typical','70–<100',v=>v>=70&&v<100],['yellow','Elevated','100–<126',v=>v>=100&&v<126],['red','High','≥126',v=>v>=126]],
  'Sample total cholesterol':[
   ['green','Desirable','<200',v=>v<200],['yellow','Borderline','200–<240',v=>v>=200&&v<240],['red','High','≥240',v=>v>=240]],
  'Sample triglycerides':[
   ['green','Desirable','<150',v=>v<150],['yellow','Borderline','150–<200',v=>v>=150&&v<200],['red','High','≥200',v=>v>=200]],
  'Breathing rate':[
-  ['yellow','Below','<12',v=>v<12],['green','Typical','12–18',v=>v>=12&&v<=18],['yellow','Above','>18',v=>v>18]],
+  ['blue','Below','<12',v=>v<12],['green','Typical','12–18',v=>v>=12&&v<=18],['yellow','Above','>18',v=>v>18]],
  'Oxygen saturation sample':[
-  ['red','Lower','≤92',v=>v<=92],['yellow','Below','>92–<95',v=>v>92&&v<95],['green','Typical','95–100',v=>v>=95&&v<=100]],
+  ['red','Lower','≤92',v=>v<=92],['blue','Below','>92–<95',v=>v>92&&v<95],['green','Typical','95–100',v=>v>=95&&v<=100]],
  'BMI':[
-  ['yellow','Underweight','<18.5',v=>v<18.5],['green','Reference','18.5–<25',v=>v>=18.5&&v<25],['yellow','Overweight','25–<30',v=>v>=25&&v<30],['red','Obesity','≥30',v=>v>=30]]
+  ['blue','Underweight','<18.5',v=>v<18.5],['green','Reference','18.5–<25',v=>v>=18.5&&v<25],['yellow','Overweight','25–<30',v=>v>=25&&v<30],['red','Obesity','≥30',v=>v>=30]]
 };
 function referenceGauge(label,value){
  const bands=referenceBands[label],n=Number(value);
@@ -210,11 +210,11 @@ function readingAnalysis(panel,row,index){
 function reportAnalysisStats(r){
  const all=r.panels.flatMap(p=>p.readings.map(row=>gaugeColorFor(row)));
  const count=color=>all.filter(v=>v===color).length;
- return {within:count('green'),yellow:count('yellow'),red:count('red'),outside:count('yellow')+count('red'),neutral:count('neutral')};
+ return {blue:count('blue'),within:count('green'),yellow:count('yellow'),red:count('red'),outside:count('blue')+count('yellow')+count('red'),neutral:count('neutral')};
 }
 function reportAnalysisSummary(r){
- const s=reportAnalysisStats(r),total=s.within+s.yellow+s.red+s.neutral,counts=[['green',s.within,'Within reference'],['yellow',s.yellow,'Outside / borderline'],['red',s.red,'High / lower band'],['neutral',s.neutral,'No comparison']];
- return '<div class="analysis-summary"><h2>Report analysis</h2><div class="summary-bar" role="img" aria-label="'+escapeHtml(counts.map(c=>c[1]+' '+c[2]).join(', '))+'">'+counts.filter(c=>c[1]).map(c=>'<span class="'+c[0]+'" style="flex:'+c[1]+'"></span>').join('')+'</div><div class="analysis-counts">'+counts.map(c=>'<div class="'+c[0]+'"><strong>'+c[1]+'</strong><small>'+c[2]+'</small></div>').join('')+'</div><p>Colors compare generated numbers to reference categories, not health or urgency. Green is the stated reference, yellow is outside or borderline, red is a designated high or lower band, and gray has no applicable comparison. The bar counts '+total+' fictional module readings. Blood pressure components are counted separately; glucose assumes a fasting example.</p><p><strong>Calculated BMI:</strong> '+fmt(r.profile.bmi)+' kg/m² · '+categories[band(r.profile.bmi)]+'<br><strong>Adult reference:</strong> 18.5 to less than 25 kg/m² (age 20+). BMI compares weight with height; it does not measure organ health or body composition.</p>'+gaugeMarkup('BMI',r.profile.bmi,'kg/m²',r.profile.bmi.toFixed(2))+'<small>Calculated from entered measurements; colors show BMI categories only, not personal health.</small></div>';
+ const s=reportAnalysisStats(r),total=s.blue+s.within+s.yellow+s.red,counts=[['blue',s.blue,'Below reference'],['green',s.within,'Within reference'],['yellow',s.yellow,'Above / borderline'],['red',s.red,'High / lower band']];
+ return '<div class="analysis-summary"><h2>Report analysis</h2>'+(total?'<div class="summary-bar" role="img" aria-label="'+escapeHtml(counts.map(c=>c[1]+' '+c[2]).join(', '))+'">'+counts.filter(c=>c[1]).map(c=>'<span class="'+c[0]+'" style="flex:'+c[1]+'"></span>').join('')+'</div>':'')+'<div class="analysis-counts">'+counts.map(c=>'<div class="'+c[0]+'"><strong>'+c[1]+'</strong><small>'+c[2]+'</small></div>').join('')+'</div><p>Colors compare generated numbers to reference categories, not health or urgency. Blue is below the reference, green is within the reference, yellow is above or borderline, and red is a designated high or low band. The bar counts '+total+' comparable fictional module readings; '+s.neutral+' have no applicable comparison. Blood pressure components are counted separately; glucose assumes a fasting example.</p><p><strong>Calculated BMI:</strong> '+fmt(r.profile.bmi)+' kg/m² · '+categories[band(r.profile.bmi)]+'<br><strong>Adult reference:</strong> 18.5 to less than 25 kg/m² (age 20+). BMI compares weight with height; it does not measure organ health or body composition.</p>'+gaugeMarkup('BMI',r.profile.bmi,'kg/m²',r.profile.bmi.toFixed(2))+'<small>Calculated from entered measurements; colors show BMI categories only, not personal health.</small></div>';
 }
 function readingCard(panel,row,i){
  const a=readingAnalysis(panel,row,i),g=gaugeColorFor(row);
